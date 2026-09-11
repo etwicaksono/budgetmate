@@ -24,14 +24,15 @@ export const ModalBackCloseManager: React.FC = () => {
 
     const getOpenOverlays = () =>
       Array.from(document.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR))
-        // Exclude the navigation sidebar and debt modals: debt modals are
-        // managed by GlobalDebtModal's React-state layer tracking (which pushes
-        // its own history entries), so handling them here too would double-push
-        // entries and double-close overlays on popstate.
+        // Exclude the navigation sidebar and overlays that track their own
+        // history layers in React state (debt modals via GlobalDebtModal, the
+        // analytics drill-down via CategoryTransactionsModal): handling them
+        // here too would double-push entries and double-close overlays on
+        // popstate.
         .filter(
           el =>
             !el.classList.contains('sidebar-offcanvas') &&
-            !el.classList.contains('debt-back-managed')
+            !el.classList.contains('modal-back-managed')
         );
 
     // Smart overlay count that accounts for transient gaps during modal transitions

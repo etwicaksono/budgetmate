@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Modal, Placeholder } from 'react-bootstrap';
 import Swal from 'sweetalert2';
 import { transactionService, type Transaction } from '@/services/transactionService';
@@ -53,6 +53,95 @@ const CategoryTransactionsModal: React.FC<CategoryTransactionsModalProps> = ({
   const [selectedTransactionIds, setSelectedTransactionIds] = useState<Set<string>>(new Set());
   const [showBulkEdit, setShowBulkEdit] = useState(false);
   const { isOpen: isTransactionModalOpen } = useTransaction();
+
+  // A deeper modal is stacked on top of this drill-down: the global transaction
+  // edit modal opened by a row tap, or the bulk edit modal. Same rule as the
+  // debt detail modal (see DebtTabPane): the parent hides while the nested
+  // transaction modal owns the screen, and the device back button peels one
+  // layer at a time instead of leaving the page.
+  const isNestedModalOpen = isTransactionModalOpen;
+  const hasNestedLayer = isNestedModalOpen || showBulkEdit;
+
+  // -- Mobile back button handling -------------------------------------------
+  // This drill-down owns one history entry while it is open and is excluded
+  // from the DOM-level ModalBackCloseManager (`modal-back-managed`) because its
+  // layer state lives in React, not the DOM. Nested layers keep using that
+  // manager, so a back press closes the modal on top first and only then this
+  // drill-down — never the page underneath.
+  const layerPushedRef = useRef(false);
+  const closedViaUiRef = useRef(false);
+  // History entries pushed above this drill-down by nested layers (through
+  // ModalBackCloseManager). They must be consumed first, whether the nested
+  // modal is still open or was closed through the UI and left its entry behind.
+  const pendingForeignPopsRef = useRef(0);
+  const prevHasNestedLayerRef = useRef(hasNestedLayer);
+  const onHideRef = useRef(onHide);
+
+  useEffect(() => {
+    onHideRef.current = onHide;
+  }, [onHide]);
+
+  useEffect(() => {
+    const wasOpen = prevHasNestedLayerRef.current;
+    prevHasNestedLayerRef.current = hasNestedLayer;
+    if (hasNestedLayer && !wasOpen) {
+      // Each newly opened nested layer pushes one entry above ours.
+      pendingForeignPopsRef.current += 1;
+    }
+  }, [hasNestedLayer]);
+
+  useEffect(() => {
+    if (!show) return;
+
+    if (!layerPushedRef.current && window.matchMedia('(max-width: 991.98px)').matches) {
+      window.history.pushState(
+        { ...window.history.state, analyticsModalLayer: true },
+        '',
+        window.location.href
+      );
+      layerPushedRef.current = true;
+    }
+
+    return () => {
+      // Only entries dropped by a UI close are cleaned up: a back press already
+      // consumed its entry, and StrictMode's effect replay must keep the ref
+      // true so the replayed effect does not push a second entry.
+      if (!closedViaUiRef.current) return;
+      closedViaUiRef.current = false;
+      if (!layerPushedRef.current) return;
+      layerPushedRef.current = false;
+      // Drop the (now stale) entry so the next back press navigates normally
+      // instead of appearing dead.
+      pendingForeignPopsRef.current = 0;
+      window.history.back();
+    };
+  }, [show]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (!layerPushedRef.current) return;
+
+      // The top entries belong to nested layers tracked by
+      // ModalBackCloseManager: skip one entry per nested layer opened, so a
+      // following back press still closes this drill-down instead of leaving
+      // the page.
+      if (pendingForeignPopsRef.current > 0) {
+        pendingForeignPopsRef.current -= 1;
+        return;
+      }
+
+      layerPushedRef.current = false;
+      onHideRef.current();
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleHide = useCallback(() => {
+    closedViaUiRef.current = true;
+    onHide();
+  }, [onHide]);
 
   const fetchTransactions = useCallback(async () => {
     if (!categoryIds || categoryIds.length === 0) return;
@@ -283,7 +372,7 @@ const CategoryTransactionsModal: React.FC<CategoryTransactionsModalProps> = ({
 
   return (
     <>
-      <Modal show={show && !isTransactionModalOpen} onHide={onHide} size="xl" fullscreen="md-down" centered backdrop="static" keyboard={false} scrollable>
+      <Modal show={show && !isNestedModalOpen} onHide={handleHide} className="modal-back-managed" size="xl" fullscreen="md-down" centered backdrop="static" keyboard={false} scrollable>
         <Modal.Header closeButton>
           <Modal.Title>
             {categoryName} - {monthName}

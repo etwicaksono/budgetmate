@@ -32,7 +32,7 @@ export const GlobalDebtModal: React.FC = () => {
   // Keep one history entry per open modal layer (global modal + detail modal)
   // so the device back button closes one layer at a time instead of leaving
   // the page. Debt modals are excluded from ModalBackCloseManager (via the
-  // `debt-back-managed` class) because layer state lives in React, not the DOM.
+  // `modal-back-managed` class) because layer state lives in React, not the DOM.
   const layerCountRef = useRef(0);      // history entries currently pushed
   const pendingCleanupRef = useRef(0);  // popstate events to skip (own back() calls)
   const isOpenRef = useRef(isOpen);
