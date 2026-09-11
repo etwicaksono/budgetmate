@@ -87,15 +87,19 @@ export function AnalyticsToolbar({
     // Must stack above the report's sticky table header (--z-sticky-table-header)
     // so an open dropdown menu is never hidden behind it, yet stay below the app
     // navbar (--z-app-header). Values live in the shared :root scale (globals.css).
+    // Single row on every width: the row and the left group must not wrap, and
+    // the search has to shrink below the input's intrinsic width, so the sort
+    // toggle and the right-hand controls stay beside it on mobile instead of
+    // dropping to a second line.
     <div
-      className="d-flex flex-wrap align-items-center gap-2 p-3 border-bottom bg-white rounded-top"
+      className="d-flex flex-nowrap align-items-center gap-2 p-3 border-bottom bg-white rounded-top"
       style={{ position: 'sticky', top: 0, zIndex: 'var(--z-toolbar)' }}
     >
-      <div className="d-flex align-items-center gap-2 flex-wrap flex-grow-1">
-        {/* Search */}
+      <div className="d-flex align-items-center gap-2 flex-nowrap flex-grow-1">
+        {/* Search — shrinkable (see minWidth below) so it yields space on phones */}
         <div
           className="d-flex align-items-center bg-white rounded-1 px-2 border border-secondary"
-          style={{ height: '36px', maxWidth: '300px', flex: '1 1 200px' }}
+          style={{ height: '36px', maxWidth: '300px', flex: '1 1 200px', minWidth: 0 }}
         >
           <FaSearch className="text-muted me-2 flex-shrink-0" size={12} />
           <Form.Control
@@ -103,6 +107,7 @@ export function AnalyticsToolbar({
             size="sm"
             placeholder="Search..."
             className="border-0 bg-transparent shadow-none flex-grow-1 p-0 h-100"
+            style={{ minWidth: 0 }}
             value={inputValue}
             onChange={handleInputChange}
           />
