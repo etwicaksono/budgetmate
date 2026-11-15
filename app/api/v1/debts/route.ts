@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { Prisma, DebtStatus, DebtType, TransactionType } from '@prisma/client';
 
 import { prisma } from '@/lib/db/prisma';
@@ -78,8 +78,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
    const sortBy = searchParams.get('sort_by') || 'date';
    const sortOrder = searchParams.get('sort_order') === 'asc' ? 'asc' : 'desc';
 
-   const validSortFields = ['date', 'counterparty', 'status', 'amount'];
-   const orderByField = validSortFields.includes(sortBy) && sortBy !== 'amount' ? sortBy : 'date';
+   const validSortFields = ['date', 'counterparty', 'status', 'amount', 'activity'];
+   const orderByField = validSortFields.includes(sortBy) && sortBy !== 'amount' && sortBy !== 'activity' ? sortBy : 'date';
 
    const debtsQuery: Prisma.DebtFindManyArgs = {
       where,
@@ -87,8 +87,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       include: nestedInclude
    };
 
-   // Only apply DB-level pagination if we are NOT sorting in-memory by amount
-   if (limit > 0 && sortBy !== 'amount') {
+   // Only apply DB-level pagination if we are NOT sorting in-memory by amount or activity
+   if (limit > 0 && sortBy !== 'amount' && sortBy !== 'activity') {
       debtsQuery.skip = (page - 1) * limit;
       debtsQuery.take = limit;
    }
@@ -149,7 +149,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
                amount: Math.abs(Number(tx.amount)),
                account_id: tx.account_id,
                account: tx.account
-            }))
+            })),
+            created_at: debt.created_at.toISOString(),
+            updated_at: debt.updated_at.toISOString()
          };
       });
 
@@ -161,6 +163,34 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
             } else {
                return b.amount - a.amount;
             }
+         });
+
+         // Apply pagination manually after sorting
+         if (limit > 0) {
+            const startIndex = (page - 1) * limit;
+            transformedDebts = transformedDebts.slice(startIndex, startIndex + limit);
+         }
+      } else if (sortBy === 'activity') {
+         transformedDebts.sort((a, b) => {
+            const aDates = [
+               new Date(a.date).getTime(),
+               ...(a.transactions || []).map((t) => new Date(t.date).getTime()),
+            ];
+            const bDates = [
+               new Date(b.date).getTime(),
+               ...(b.transactions || []).map((t) => new Date(t.date).getTime()),
+            ];
+            const aMax = Math.max(...aDates);
+            const bMax = Math.max(...bDates);
+
+            if (aMax !== bMax) {
+               return sortOrder === 'asc' ? aMax - bMax : bMax - aMax;
+            }
+
+            // Tie-breaker: creation date
+            const aCreated = new Date(a.created_at).getTime();
+            const bCreated = new Date(b.created_at).getTime();
+            return sortOrder === 'asc' ? aCreated - bCreated : bCreated - aCreated;
          });
 
          // Apply pagination manually after sorting

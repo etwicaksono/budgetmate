@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Container, Row, Col, Card, Button, Form, Dropdown, Offcanvas, Nav, Badge } from 'react-bootstrap';
@@ -32,6 +32,13 @@ interface DebtSortDropdownProps {
 }
 
 const SORT_OPTIONS = [
+  {
+    value: 'activity_desc',
+    sortBy: 'activity',
+    sortOrder: 'desc',
+    icon: FaSortAmountDown,
+    title: 'Recent Activity',
+  },
   {
     value: 'date_desc',
     sortBy: 'date',
@@ -147,7 +154,7 @@ export default function DebtsPage() {
   const [labels, setLabels] = useState<Label[]>([]);
 
   // Sorting
-  const [sortBy, setSortBy] = useState('date');
+  const [sortBy, setSortBy] = useState('activity');
   const [sortOrder, setSortOrder] = useState('desc');
 
   // Mobile filter visibility
@@ -289,7 +296,7 @@ export default function DebtsPage() {
     setStatusFilter(DebtStatus.active);
     setSelectedLabelIds([]);
     setExcludedLabelIds([]);
-    setSortBy('date');
+    setSortBy('activity');
     setSortOrder('desc');
     clearActiveFilter();
   };
