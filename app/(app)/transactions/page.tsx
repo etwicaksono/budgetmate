@@ -21,7 +21,9 @@ import { isTransferTransaction } from '@/utils/transferUtils';
 import { TransactionFilterSidebar } from './_components/TransactionFilterSidebar';
 import { BulkEditModal, type BulkEditValues } from './_components/BulkEditModal';
 import { useTransactionActions } from '@/hooks/useTransactionActions';
+import { useStickyPeriodNavigation } from '@/hooks/useStickyPeriodNavigation';
 import { logError } from '@/lib/logger';
+import './Transactions.css';
 
 function TransactionsContent() {
   const {
@@ -100,6 +102,8 @@ function TransactionsContent() {
   const { handleEditRecord, handleDeleteRecord, handleCloneAsDraft, handleConfirmDraft } = useTransactionActions({
     transactions
   });
+
+  const handlePeriodNavigationRef = useStickyPeriodNavigation();
 
   // Callback ref for sticky RecordsHeader to attach ResizeObserver safely
   const observerRef = useRef<ResizeObserver | null>(null);
@@ -783,7 +787,7 @@ function TransactionsContent() {
         />
 
         {/* Main Content */}
-        <Col lg={9} className="p-0">
+        <Col lg={9} className="transactions-content p-0">
           {/* Mobile Page Title + Filter Toggle */}
           <div className="d-flex justify-content-between align-items-center mb-2 d-lg-none">
             <h2 className="page-mobile-title">Transactions</h2>
@@ -799,7 +803,7 @@ function TransactionsContent() {
           </div>
 
           {/* Period Navigation */}
-          <div className="d-flex justify-content-center align-items-center mb-3" style={{ position: 'relative', zIndex: 1020 }}>
+          <div ref={handlePeriodNavigationRef} className="transactions-period d-flex justify-content-center align-items-center mb-3">
             <PeriodNavigation>
               <PeriodRangeSelector
                 label={periodLabel}
@@ -820,8 +824,7 @@ function TransactionsContent() {
                 <>
                   <div
                     ref={handleRecordsHeaderRef}
-                    className="border-bottom bg-white"
-                    style={{ position: 'sticky', top: 'calc(var(--navbar-height, 73px) - 1px)', zIndex: 1010 }}
+                    className="transactions-records-header border-bottom bg-white"
                   >
                     <RecordsHeader
                       selectedCount={selectedTransactionIds.size}

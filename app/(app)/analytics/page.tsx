@@ -7,6 +7,7 @@ import { FaFilter } from 'react-icons/fa';
 import { useFilterData } from '@/hooks/useFilterData';
 import type { TransferOption, DebtOption, SortValue } from '@/hooks/useFilterData';
 import { useSavedFilters } from '@/hooks/useSavedFilters';
+import { useStickyPeriodNavigation } from '@/hooks/useStickyPeriodNavigation';
 import { AnalyticsFilterSidebar } from './_components/AnalyticsFilterSidebar';
 import PeriodNavigation, {
   PeriodNavigationProvider,
@@ -20,6 +21,7 @@ import AdvancedChartsReport from '@/components/analytics/AdvancedChartsReport';
 import AIChatPanel from '@/components/analytics/AIChatPanel';
 import type { ContextSnapshot } from '@/lib/ai/types';
 import { useAuth } from '@/context/AuthContext';
+import './Analytics.css';
 
 type TabKey = 'income-expense' | 'balance-trend' | 'cash-flow' | 'advanced-charts';
 
@@ -55,6 +57,7 @@ function AnalyticsContent(): React.ReactElement {
   const {
     state: { dateRange, periodLabel, activePeriod, customRangeDraft },
   } = usePeriodNavigation();
+  const handlePeriodNavigationRef = useStickyPeriodNavigation();
 
   // TODO: Create useAnalyticsFilterData() hook that only manages accounts filter state.
   // Remove unused search, sort, categories, labels, currencies, amountRange, transfers,
@@ -291,8 +294,8 @@ function AnalyticsContent(): React.ReactElement {
             </Button>
           </div>
 
-          {/* Period & Tab Navigation Container */}
-          <div className="analytics-nav-container mb-4">
+          {/* Desktop Period & Tab Navigation */}
+          <div className="analytics-nav-container mb-4 d-none d-md-block">
             {/* Desktop Period Navigation */}
             <div className="d-none d-md-flex justify-content-center align-items-center mb-3">
               <PeriodNavigation>
@@ -324,61 +327,51 @@ function AnalyticsContent(): React.ReactElement {
                 ))}
               </Nav>
             </div>
+          </div>
 
-            {/* Mobile Sticky Controls Wrapper
-                z-index must exceed the analytics toolbar (--z-toolbar) and the
-                sticky report header (--z-sticky-table-header) so the open
-                period/date menu stays on top (see the :root scale in globals.css). */}
-            <div
-              className="d-flex flex-column d-md-none gap-2 pb-2"
-              style={{
-                position: 'sticky',
-                top: 'var(--navbar-height)',
-                zIndex: 'var(--z-sticky-nav)',
-                backgroundColor: 'var(--bs-body-bg)',
-                paddingTop: '8px',
-                marginTop: '-8px'
-              }}
-            >
-              <div className="d-flex justify-content-center align-items-center">
-                <PeriodNavigation>
-                  <PeriodRangeSelector
-                    label={periodLabel}
-                    activePeriod={activePeriod}
-                    customRange={customRangeDraft}
-                  />
-                </PeriodNavigation>
-              </div>
+          {/* Keep sticky navigation in the same container as the report. */}
+          <div
+            ref={handlePeriodNavigationRef}
+            className="analytics-mobile-period d-flex d-md-none justify-content-center align-items-center"
+          >
+            <PeriodNavigation>
+              <PeriodRangeSelector
+                label={periodLabel}
+                activePeriod={activePeriod}
+                customRange={customRangeDraft}
+              />
+            </PeriodNavigation>
+          </div>
 
-              <Dropdown className="w-100 shadow-sm">
-                <Dropdown.Toggle
-                  variant="outline-secondary"
-                  id="mobile-analytics-tabs-dropdown"
-                  className="w-100 d-flex justify-content-between align-items-center bg-white"
-                  style={{ textAlign: 'left' }}
-                >
-                  <span className="d-flex align-items-center text-truncate">
-                    <span className="me-2">{TABS.find((t) => t.key === activeTab)?.icon}</span>
-                    {TABS.find((t) => t.key === activeTab)?.label}
-                  </span>
-                </Dropdown.Toggle>
-                <Dropdown.Menu className="w-100 shadow-sm">
-                  {TABS.map((tab) => (
-                    <Dropdown.Item
-                      key={tab.key}
-                      active={activeTab === tab.key}
-                      onClick={() => setActiveTab(tab.key)}
-                      className="d-flex align-items-center py-2"
-                    >
-                      <span className="me-2" style={{ width: '20px', textAlign: 'center' }}>
-                        {tab.icon}
-                      </span>
-                      {tab.label}
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.Menu>
-              </Dropdown>
-            </div>
+          <div className="analytics-mobile-report d-md-none position-relative pt-1 pb-2 mb-4">
+            <Dropdown className="w-100 shadow-sm">
+              <Dropdown.Toggle
+                variant="outline-secondary"
+                id="mobile-analytics-tabs-dropdown"
+                className="w-100 d-flex justify-content-between align-items-center bg-white"
+                style={{ textAlign: 'left' }}
+              >
+                <span className="d-flex align-items-center text-truncate">
+                  <span className="me-2">{TABS.find((t) => t.key === activeTab)?.icon}</span>
+                  {TABS.find((t) => t.key === activeTab)?.label}
+                </span>
+              </Dropdown.Toggle>
+              <Dropdown.Menu className="w-100 shadow-sm">
+                {TABS.map((tab) => (
+                  <Dropdown.Item
+                    key={tab.key}
+                    active={activeTab === tab.key}
+                    onClick={() => setActiveTab(tab.key)}
+                    className="d-flex align-items-center py-2"
+                  >
+                    <span className="me-2" style={{ width: '20px', textAlign: 'center' }}>
+                      {tab.icon}
+                    </span>
+                    {tab.label}
+                  </Dropdown.Item>
+                ))}
+              </Dropdown.Menu>
+            </Dropdown>
           </div>
 
           {/* Tab Content */}

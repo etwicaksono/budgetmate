@@ -19,6 +19,7 @@ import { FaSortAlphaDown, FaSortAlphaUpAlt, FaSortAmountDown, FaSortAmountUp } f
 import type { SortOption } from '@/components/common/SortDropdown';
 import { useFormattedCurrency } from '@/hooks/useFormattedCurrency';
 import { useSavedFilters } from '@/hooks/useSavedFilters';
+import { useStickyPeriodNavigation } from '@/hooks/useStickyPeriodNavigation';
 import { SavedFilterContext } from '@prisma/client';
 import type { DraftOption, SortValue } from '@/hooks/useFilterData';
 import { BudgetFilterSidebar } from './_components/BudgetFilterSidebar';
@@ -27,6 +28,7 @@ import { BudgetTableMode } from './_components/BudgetTableMode';
 import { CombinedBudgetItem } from './types';
 import Swal from 'sweetalert2';
 import { logError } from '@/lib/logger';
+import './Budgets.css';
 
 const BUDGET_SORT_OPTIONS: SortOption<string>[] = [
   { value: 'name_asc', icon: FaSortAlphaDown, title: 'Alphabetical ASC', ariaLabel: 'Alphabetical ascending' },
@@ -80,6 +82,7 @@ function BudgetsPageContent(): React.ReactElement {
 
   const { formatCurrency, formatShort } = useFormattedCurrency();
   const { state: { activePeriod, periodLabel, dateRange } } = usePeriodNavigation();
+  const handlePeriodNavigationRef = useStickyPeriodNavigation();
   const selectedMonth = activePeriod.month !== undefined ? activePeriod.month + 1 : new Date().getMonth() + 1;
   const selectedYear = activePeriod.year !== undefined ? activePeriod.year : new Date().getFullYear();
 
@@ -811,7 +814,7 @@ function BudgetsPageContent(): React.ReactElement {
         />
 
         {/* ── Main content ── */}
-        <Col lg={9} className="p-0">
+        <Col lg={9} className="budgets-content p-0">
           {/* Mobile header: title + filter toggle */}
           <div className="d-flex justify-content-between align-items-center mb-2 d-lg-none">
             <h2 className="page-mobile-title">Budgets</h2>
@@ -840,26 +843,26 @@ function BudgetsPageContent(): React.ReactElement {
                   : renderSummaryBar(showProjections ? 'Projected Annual Budget' : 'Total Annual Budget', showProjections ? summaryTotals.projectedAnnual : summaryTotals.annualSpent, summaryTotals.annualBasic, summaryTotals.annualExtend, showProjections)}
               </Col>
             </Row>
-
-            {/* Period navigator */}
-            <div className="d-flex justify-content-center align-items-center mb-3 position-relative">
-              <PeriodNavigation>
-                <MonthYearSelector label={periodLabel} activePeriod={activePeriod} />
-              </PeriodNavigation>
-              <div className="position-absolute end-0">
-                <Button 
-                  variant={viewMode === 'table' ? 'primary' : 'outline-secondary'} 
-                  size="sm" 
-                  className="d-none d-lg-flex align-items-center gap-2"
-                  onClick={() => setViewMode(prev => prev === 'list' ? 'table' : 'list')}
-                  title={viewMode === 'table' ? 'Back to List' : 'Edit in table mode'}
-                >
-                  {viewMode === 'table' ? <FaListUl size={14} /> : <FaTable size={14} />}
-                  <span className="d-none d-md-inline">{viewMode === 'table' ? 'Back to List' : 'Edit in table mode'}</span>
-                </Button>
-              </div>
-            </div>
           </section>
+
+          {/* Period navigator */}
+          <div ref={handlePeriodNavigationRef} className="budgets-period d-flex justify-content-center align-items-center mb-3">
+            <PeriodNavigation>
+              <MonthYearSelector label={periodLabel} activePeriod={activePeriod} />
+            </PeriodNavigation>
+            <div className="position-absolute end-0">
+              <Button
+                variant={viewMode === 'table' ? 'primary' : 'outline-secondary'}
+                size="sm"
+                className="d-none d-lg-flex align-items-center gap-2"
+                onClick={() => setViewMode(prev => prev === 'list' ? 'table' : 'list')}
+                title={viewMode === 'table' ? 'Back to List' : 'Edit in table mode'}
+              >
+                {viewMode === 'table' ? <FaListUl size={14} /> : <FaTable size={14} />}
+                <span className="d-none d-md-inline">{viewMode === 'table' ? 'Back to List' : 'Edit in table mode'}</span>
+              </Button>
+            </div>
+          </div>
 
           {/* Budget list */}
           <section>
@@ -870,7 +873,7 @@ function BudgetsPageContent(): React.ReactElement {
               />
             ) : (
               <div className="categories-list">
-                <div style={{ position: 'sticky', top: 0, zIndex: 10 }}>
+                <div className="budgets-toolbar">
                   <BudgetToolbar
                     sortBy={sortBy}
                     onSortByChange={setSortBy}

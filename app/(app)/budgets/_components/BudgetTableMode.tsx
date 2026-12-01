@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { DataGrid, DataGridHandle } from 'react-data-grid';
 import 'react-data-grid/lib/styles.css';
 import { Button, Dropdown, Form } from 'react-bootstrap';
-import { FaSave, FaUndo, FaColumns } from 'react-icons/fa';
+import { FaSave, FaUndo } from 'react-icons/fa';
 import * as FaIcons from 'react-icons/fa';
 import { CombinedBudgetItem } from '../types';
 import { Row } from './budget-table/types';
@@ -198,10 +198,12 @@ export function BudgetTableMode({ data, onRefresh }: BudgetTableModeProps) {
     return () => observer.disconnect();
   }, [selectedCells, rows, columns]);
 
+  const saveLabel = isSaving ? 'Saving...' : hasChanges ? `Save Changes (${dirtyRowIds.size})` : 'Save Changes';
+
   return (
     <>
     <div 
-      className="d-flex flex-column bg-white border rounded shadow-sm overflow-hidden" 
+      className="budget-table-frame d-flex flex-column bg-white border rounded shadow-sm"
       onPointerDownCapture={handlePointerDown}
       onPointerOverCapture={handlePointerOver}
       onKeyDownCapture={handleKeyDown}
@@ -215,21 +217,10 @@ export function BudgetTableMode({ data, onRefresh }: BudgetTableModeProps) {
           isAllCollapsed={collapsedParents.size > 0}
           onExpandAll={expandAll}
           onCollapseAll={collapseAll}
-          leftSlot={
-            <Dropdown>
-              <Dropdown.Toggle variant="outline-secondary" size="sm" className="d-flex align-items-center gap-2">
-                <FaColumns size={12} />
-                <span className="d-none d-sm-inline">Columns</span>
-              </Dropdown.Toggle>
-              <Dropdown.Menu style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                {allColumns.map(col => (
-                  <Dropdown.Item key={col.key} as="div" onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleColumn(col.key); }}>
-                    <Form.Check type="checkbox" id={`col-${col.key}`} label={col.name as string} checked={visibleColumns[col.key]} onChange={() => {}} style={{ cursor: 'pointer' }} />
-                  </Dropdown.Item>
-                ))}
-              </Dropdown.Menu>
-            </Dropdown>
-          }
+          columnOptions={{
+            items: allColumns.map(col => ({ key: col.key, label: col.name as string, visible: !!visibleColumns[col.key] })),
+            onToggle: toggleColumn,
+          }}
           searchSlot={
             <>
               <FaIcons.FaSearch className="text-muted me-2 flex-shrink-0" size={12} />
@@ -246,18 +237,30 @@ export function BudgetTableMode({ data, onRefresh }: BudgetTableModeProps) {
               )}
             </>
           }
-          rightSlot={
+          desktopActions={
             <>
               {hasChanges && <Button variant="outline-secondary" size="sm" onClick={handleDiscard} disabled={isSaving} className="d-flex align-items-center gap-2"><FaUndo size={12} />Discard</Button>}
               <Button variant="primary" size="sm" onClick={handleSave} disabled={!hasChanges || isSaving} className="d-flex align-items-center gap-2 px-3 fw-bold" style={{ transition: 'all 0.2s', opacity: hasChanges ? 1 : 0.6 }}>
-                <FaSave size={14} />{isSaving ? 'Saving...' : `Save Changes ${hasChanges ? `(${dirtyRowIds.size})` : ''}`}
+                <FaSave size={14} />{saveLabel}
               </Button>
+            </>
+          }
+          mobileActions={
+            <>
+              <Dropdown.Item as="button" type="button" onClick={handleSave} disabled={!hasChanges || isSaving} className="d-flex align-items-center gap-2">
+                <FaSave size={12} />{saveLabel}
+              </Dropdown.Item>
+              {hasChanges && (
+                <Dropdown.Item as="button" type="button" onClick={handleDiscard} disabled={isSaving} className="d-flex align-items-center gap-2">
+                  <FaUndo size={12} />Discard
+                </Dropdown.Item>
+              )}
             </>
           }
         />
       </div>
 
-      <div className="d-flex flex-column" style={{ position: 'relative' }}>
+      <div className="budget-table-grid d-flex flex-column position-relative">
         <style dangerouslySetInnerHTML={{__html: `
           .rdg {
             border: none;

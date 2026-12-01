@@ -1,0 +1,13 @@
+.analytics-mobile-period {
+  position: sticky;
+  top: var(--period-navigation-header-height, var(--navbar-height, 61px));
+  z-index: var(--z-floating-menu);
+  background-color: var(--bs-body-bg);
+  margin-top: -0.5rem;
+  padding-block: 0.5rem 0.25rem;
+}
+
+.analytics-mobile-report {
+  z-index: var(--z-sticky-nav);
+  background-color: var(--bs-body-bg);
+}

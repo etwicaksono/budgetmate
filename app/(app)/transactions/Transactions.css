@@ -1,0 +1,28 @@
+.transactions-period {
+  position: relative;
+  z-index: var(--z-sticky-nav);
+}
+
+.transactions-records-header {
+  position: sticky;
+  top: calc(var(--navbar-height, 73px) - 1px);
+  z-index: var(--z-sticky-table-header);
+}
+
+@media (max-width: 991.98px) {
+  .transactions-content {
+    --transactions-sticky-top: var(--period-navigation-header-height, var(--navbar-height, 61px));
+    --records-sticky-top: calc(var(--transactions-sticky-top) + var(--period-navigation-height, 0px));
+  }
+
+  .transactions-period {
+    position: sticky;
+    top: var(--transactions-sticky-top);
+    background-color: #f8f9fa;
+    padding-block: 0.25rem;
+  }
+
+  .transactions-records-header {
+    top: var(--records-sticky-top);
+  }
+}

@@ -75,7 +75,7 @@
 
 .records-day-header {
   position: sticky;
-  top: calc(var(--navbar-height, 65px) + var(--records-header-height, 73px));
+  top: calc(var(--records-sticky-top, var(--navbar-height, 65px)) + var(--records-header-height, 73px));
   z-index: 1005;
   background-color: #fff;
   padding: 0.2rem 1rem;

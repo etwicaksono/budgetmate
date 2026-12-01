@@ -693,159 +693,150 @@ function DashboardContent(): React.ReactElement {
       </section>
 
       {/* Period Navigation & Widget Controls */}
-      <section className="mb-4">
-        <Row>
-          <Col lg={12}>
-            <div className="d-flex flex-column flex-lg-row align-items-center justify-content-lg-between mb-4 gap-2">
-              {/* Spacer — desktop only */}
-              <div className="d-none d-lg-block" style={{ flex: 1 }}></div>
+      <div className="dashboard-controls">
+        {/* Period Navigation — centered on all screens */}
+        <div className="dashboard-controls__period d-flex align-items-center justify-content-center gap-2">
+          {/* Filter Chip — desktop only (next to Period Navigation) */}
+          <button
+            id="dashboard-filter-chip"
+            className={`dashboard-filter-chip d-none d-lg-inline-flex${activeFilterCount > 0 ? ' dashboard-filter-chip--active' : ''}`}
+            onClick={() => setShowFilterModal(true)}
+            title="Filter dashboard widgets"
+          >
+            <FaFilter size={11} />
+            <span>Filter</span>
+            {activeFilterCount > 0 && (
+              <span className="dashboard-filter-chip__count">{activeFilterCount}</span>
+            )}
+          </button>
 
-              {/* Period Navigation — centered on all screens */}
-              <div className="d-flex align-items-center justify-content-center gap-2">
-                {/* Filter Chip — desktop only (next to Period Navigation) */}
-                <button
-                  id="dashboard-filter-chip"
-                  className={`dashboard-filter-chip d-none d-lg-inline-flex${activeFilterCount > 0 ? ' dashboard-filter-chip--active' : ''}`}
-                  onClick={() => setShowFilterModal(true)}
-                  title="Filter dashboard widgets"
-                >
-                  <FaFilter size={11} />
-                  <span>Filter</span>
-                  {activeFilterCount > 0 && (
-                    <span className="dashboard-filter-chip__count">{activeFilterCount}</span>
-                  )}
-                </button>
+          <PeriodNavigation>
+            <PeriodRangeSelector
+              label={periodLabel}
+              activePeriod={activePeriod}
+              customRange={customRangeDraft}
+            />
+          </PeriodNavigation>
+        </div>
 
-                <PeriodNavigation>
-                  <PeriodRangeSelector
-                    label={periodLabel}
-                    activePeriod={activePeriod}
-                    customRange={customRangeDraft}
+        {/* Filter chip (mobile) + Widget Controls — spread on mobile, right on desktop */}
+        <div className="dashboard-controls__actions d-flex align-items-center justify-content-between justify-content-lg-end w-100 gap-2">
+          {/* Filter Chip — mobile only (left side) */}
+          <button
+            className={`dashboard-filter-chip d-inline-flex d-lg-none${activeFilterCount > 0 ? ' dashboard-filter-chip--active' : ''}`}
+            onClick={() => setShowFilterModal(true)}
+            title="Filter dashboard widgets"
+          >
+            <FaFilter size={11} />
+            <span>Filter</span>
+            {activeFilterCount > 0 && (
+              <span className="dashboard-filter-chip__count">{activeFilterCount}</span>
+            )}
+          </button>
+          {/* Widget Control Panel */}
+          <Dropdown show={showControlPanel} onToggle={setShowControlPanel}>
+            <Dropdown.Toggle
+              as="button"
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: '8px',
+                backgroundColor: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.2s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#f3f4f6';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              <RiListSettingsLine size={24} color="#6b7280" />
+            </Dropdown.Toggle>
+
+            <Dropdown.Menu
+              align="end"
+              style={{
+                minWidth: '280px',
+                padding: '16px',
+                borderRadius: '12px',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.15)',
+                border: '1px solid #e5e7eb',
+                marginTop: '8px',
+              }}
+            >
+              <div style={{ marginBottom: '12px' }}>
+                <h6 style={{ margin: 0, fontSize: '16px', fontWeight: '600', color: '#1f2937' }}>
+                  Customize Widgets
+                </h6>
+                <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#6b7280' }}>
+                  Show or hide widgets on this page
+                </p>
+              </div>
+              <hr style={{ margin: '12px 0', borderColor: '#e5e7eb' }} />
+              <div>
+                {Object.entries(widgets).map(([widgetId, widget]) => (
+                  <Form.Check
+                    key={widgetId}
+                    type="checkbox"
+                    id={`widget-${widgetId}`}
+                    label={widget.title}
+                    checked={widgetVisibility[widgetId as keyof typeof widgetVisibility]}
+                    onChange={() => toggleWidgetVisibility(widgetId as keyof typeof widgetVisibility)}
+                    style={{
+                      marginBottom: '10px',
+                      fontSize: '14px',
+                    }}
                   />
-                </PeriodNavigation>
+                ))}
               </div>
+            </Dropdown.Menu>
+          </Dropdown>
+        </div>
 
-              {/* Filter chip (mobile) + Widget Controls — spread on mobile, right on desktop */}
-              <div className="d-flex align-items-center justify-content-between justify-content-lg-end w-100 gap-2" style={{ flex: 1 }}>
-                {/* Filter Chip — mobile only (left side) */}
-                <button
-                  className={`dashboard-filter-chip d-inline-flex d-lg-none${activeFilterCount > 0 ? ' dashboard-filter-chip--active' : ''}`}
-                  onClick={() => setShowFilterModal(true)}
-                  title="Filter dashboard widgets"
-                >
-                  <FaFilter size={11} />
-                  <span>Filter</span>
-                  {activeFilterCount > 0 && (
-                    <span className="dashboard-filter-chip__count">{activeFilterCount}</span>
-                  )}
-                </button>
-                {/* Widget Control Panel */}
-                <Dropdown show={showControlPanel} onToggle={setShowControlPanel}>
-                  <Dropdown.Toggle
-                    as="button"
-                    style={{
-                      width: '40px',
-                      height: '40px',
-                      borderRadius: '8px',
-                      backgroundColor: 'transparent',
-                      border: 'none',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      transition: 'all 0.2s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = '#f3f4f6';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = 'transparent';
-                    }}
-                  >
-                    <RiListSettingsLine size={24} color="#6b7280" />
-                  </Dropdown.Toggle>
+        {/* Widgets Section */}
+        <section className="dashboard-controls__widgets">
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragCancel={handleDragCancel}
+          >
+            <SortableContext items={widgetOrder} strategy={rectSortingStrategy}>
+              <Row>
+                {widgetOrder
+                  .filter((widgetId) => widgetVisibility[widgetId as keyof typeof widgetVisibility])
+                  .map((widgetId) => {
+                    const widget = widgets[widgetId];
+                    if (!widget) return null;
 
-                  <Dropdown.Menu
-                    align="end"
-                    style={{
-                      minWidth: '280px',
-                      padding: '16px',
-                      borderRadius: '12px',
-                      boxShadow: '0 8px 24px rgba(0, 0, 0, 0.15)',
-                      border: '1px solid #e5e7eb',
-                      marginTop: '8px',
-                    }}
-                  >
-                    <div style={{ marginBottom: '12px' }}>
-                      <h6 style={{ margin: 0, fontSize: '16px', fontWeight: '600', color: '#1f2937' }}>
-                        Customize Widgets
-                      </h6>
-                      <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#6b7280' }}>
-                        Show or hide widgets on this page
-                      </p>
-                    </div>
-                    <hr style={{ margin: '12px 0', borderColor: '#e5e7eb' }} />
-                    <div>
-                      {Object.entries(widgets).map(([widgetId, widget]) => (
-                        <Form.Check
-                          key={widgetId}
-                          type="checkbox"
-                          id={`widget-${widgetId}`}
-                          label={widget.title}
-                          checked={widgetVisibility[widgetId as keyof typeof widgetVisibility]}
-                          onChange={() => toggleWidgetVisibility(widgetId as keyof typeof widgetVisibility)}
-                          style={{
-                            marginBottom: '10px',
-                            fontSize: '14px',
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </Dropdown.Menu>
-                </Dropdown>
-              </div>
-            </div>
-          </Col>
-        </Row>
-      </section>
+                    return (
+                      <SortableWidgetCard
+                        key={widgetId}
+                        widgetId={widgetId}
+                        widget={widget}
+                        visibility={widgetVisibility[widgetId as keyof typeof widgetVisibility]}
+                        onToggleVisibility={(id) => toggleWidgetVisibility(id as keyof typeof widgetVisibility)}
+                      />
+                    );
+                  })}
+              </Row>
+            </SortableContext>
 
-      {/* Widgets Section */}
-      <section>
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-          onDragCancel={handleDragCancel}
-        >
-          <SortableContext items={widgetOrder} strategy={rectSortingStrategy}>
-            <Row>
-              {widgetOrder
-                .filter((widgetId) => widgetVisibility[widgetId as keyof typeof widgetVisibility])
-                .map((widgetId) => {
-                  const widget = widgets[widgetId];
-                  if (!widget) return null;
-
-                  return (
-                    <SortableWidgetCard
-                      key={widgetId}
-                      widgetId={widgetId}
-                      widget={widget}
-                      visibility={widgetVisibility[widgetId as keyof typeof widgetVisibility]}
-                      onToggleVisibility={(id) => toggleWidgetVisibility(id as keyof typeof widgetVisibility)}
-                    />
-                  );
-                })}
-            </Row>
-          </SortableContext>
-
-          <DragOverlay>
-            {activeId && widgets[activeId] ? (
-              <WidgetCard widget={widgets[activeId]} />
-            ) : null}
-          </DragOverlay>
-        </DndContext>
-      </section>
+            <DragOverlay>
+              {activeId && widgets[activeId] ? (
+                <WidgetCard widget={widgets[activeId]} />
+              ) : null}
+            </DragOverlay>
+          </DndContext>
+        </section>
+      </div>
 
       {/* Widget Filter Modal */}
       <DashboardFilterModal
