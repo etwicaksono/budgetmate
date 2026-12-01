@@ -206,7 +206,6 @@ export interface ImportResponse {
 
 export interface ValidateResponse {
   valid: boolean;
-  data?: BackupData;
   error?: string;
   details?: {
     fileName: string;

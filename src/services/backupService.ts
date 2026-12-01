@@ -15,6 +15,18 @@ import type {
 } from '@/types/backup.types';
 import { BackupDataSchema, isVersionCompatible } from '@/lib/validation/backupSchemas';
 import { logError } from '@/lib/logger';
+import {
+  BACKUP_JSON_TYPE,
+  BACKUP_MAX_BYTES,
+  DIRECT_BACKUP_MAX_BYTES,
+} from '@/lib/api/backupUploadLimits';
+import { uploadStagedBackup } from '@/lib/backupStorage/upload.client';
+
+async function backupRequestError(response: Response, fallback: string): Promise<Error> {
+  const body = await response.json().catch(() => null);
+  const message = typeof body?.error === 'string' ? body.error : body?.error?.message;
+  return new Error(typeof message === 'string' ? message : fallback);
+}
 
 class BackupService {
   /**
@@ -96,49 +108,49 @@ class BackupService {
     onProgress?: (progress: number, step: string) => void
   ): Promise<ImportResponse> {
     try {
-      // If a File is passed, read and parse it
-      let data: BackupData;
-
-      if (fileOrData instanceof File) {
-        const text = await fileOrData.text();
-        data = JSON.parse(text) as BackupData;
-      } else {
-        // Already parsed data — use directly (avoids double file read)
-        data = fileOrData;
+      // Preserve the original bytes so schema defaults and key order don't change the checksum.
+      const backup = fileOrData instanceof File
+        ? fileOrData
+        : new Blob([JSON.stringify(fileOrData)], { type: BACKUP_JSON_TYPE });
+      if (backup.size > BACKUP_MAX_BYTES) {
+        throw new Error('Backup exceeds the 10 MiB limit.');
       }
 
       // Get auth token (same mechanism as apiClient interceptor)
       const encryptedToken = localStorage.getItem(APP_CONFIG.storageKeys.authToken);
-      let authHeader = '';
+      const token = encryptedToken ? await tokenCrypto.decryptToken(encryptedToken) : null;
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      const importUrl = `${APP_CONFIG.api.baseUrl}/backup/import`;
+      const params = new URLSearchParams({ mode });
+      let body: Blob | null = backup;
 
-      if (encryptedToken) {
-        const token = await tokenCrypto.decryptToken(encryptedToken);
-        if (token) {
-          authHeader = `Bearer ${token}`;
+      if (backup.size > DIRECT_BACKUP_MAX_BYTES) {
+        onProgress?.(0, 'upload');
+        const uploadResponse = await fetch(`${importUrl}/upload`, { method: 'POST', headers });
+        if (!uploadResponse.ok) {
+          throw await backupRequestError(uploadResponse, 'Could not start the backup upload.');
         }
+        const uploadId = await uploadStagedBackup(
+          await uploadResponse.json(),
+          backup,
+          (percentage) => onProgress?.(percentage, 'upload')
+        );
+        params.set('uploadId', uploadId);
+        body = null;
+        onProgress?.(0, 'import');
       }
 
       // Use fetch() to support SSE streaming response
-      const response = await fetch(`${APP_CONFIG.api.baseUrl}/backup/import?mode=${mode}`, {
+      const response = await fetch(`${importUrl}?${params}`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authHeader ? { Authorization: authHeader } : {}),
-        },
-        body: JSON.stringify(data),
+        headers: body ? { ...headers, 'Content-Type': BACKUP_JSON_TYPE } : headers,
+        body,
       });
 
       // Check for non-streaming error responses (validation, auth, etc.)
-      if (!response.ok && response.headers.get('content-type') !== 'text/event-stream') {
-        const errorBody = await response.json().catch(() => null);
-        const message = errorBody?.error?.message || errorBody?.error || 'Import failed';
-        logError('[Backup Import] Server returned error:', {
-          status: response.status,
-          statusText: response.statusText,
-          errorBody,
-          message,
-        });
-        throw new Error(message);
+      if (!response.ok) {
+        const fallback = response.status === 413 ? 'The server rejected the backup as too large.' : 'Import failed';
+        throw await backupRequestError(response, fallback);
       }
 
       if (!response.body) {
@@ -233,12 +245,10 @@ class BackupService {
    */
   async validateBackupFile(file: File): Promise<ValidateResponse> {
     try {
-      // Check file size (max 10MB)
-      const maxSize = 10 * 1024 * 1024; // 10MB
-      if (file.size > maxSize) {
+      if (file.size > BACKUP_MAX_BYTES) {
         return {
           valid: false,
-          error: `File size (${this.formatFileSize(file.size)}) exceeds maximum allowed size (10MB)`,
+          error: `File size (${this.formatFileSize(file.size)}) exceeds maximum allowed size (10 MiB)`,
         };
       }
 
@@ -290,7 +300,6 @@ class BackupService {
       // Return validation success with details
       return {
         valid: true,
-        data: data as BackupData,
         details: {
           fileName: file.name,
           fileSize: this.formatFileSize(file.size),

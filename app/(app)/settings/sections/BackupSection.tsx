@@ -22,6 +22,8 @@ export function BackupSection(): React.ReactElement {
   const [fileValidation, setFileValidation] = useState<ValidateResponse | null>(null);
   const [importMode, setImportMode] = useState<ImportMode>('merge');
   const [importProgress, setImportProgress] = useState(0);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileSelection = useRef(0);
 
   // Handle export
   const handleExport = async () => {
@@ -53,12 +55,15 @@ export function BackupSection(): React.ReactElement {
     const file = event.target.files?.[0];
     if (!file) return;
 
+    const selection = ++fileSelection.current;
     setSelectedFile(file);
+    setFileValidation(null);
     setImportProgress(0);
 
     // Validate file
     try {
       const validation = await backupService.validateBackupFile(file);
+      if (selection !== fileSelection.current) return;
       setFileValidation(validation);
 
       if (!validation.valid) {
@@ -70,6 +75,7 @@ export function BackupSection(): React.ReactElement {
         });
       }
     } catch (error) {
+      if (selection !== fileSelection.current) return;
       logError('Failed to validate backup file:', error);
       const errorMessage = error instanceof Error ? error.message : 'Failed to validate backup file.';
       setFileValidation({ valid: false, error: errorMessage });
@@ -145,9 +151,10 @@ export function BackupSection(): React.ReactElement {
 
     try {
       const result = await backupService.importData(
-        fileValidation.data!,
+        selectedFile,
         importMode,
-        (progress: number) => {
+        (progress, step) => {
+          setIsUploading(step === 'upload');
           setImportProgress(progress);
         }
       );
@@ -226,12 +233,14 @@ export function BackupSection(): React.ReactElement {
         confirmButtonColor: '#dc3545',
       });
     } finally {
+      setIsUploading(false);
       setIsImporting(false);
     }
   };
 
   // Clear selected file
   const clearSelectedFile = () => {
+    fileSelection.current++;
     setSelectedFile(null);
     setFileValidation(null);
     setImportProgress(0);
@@ -410,7 +419,7 @@ export function BackupSection(): React.ReactElement {
               )}
 
               {/* Import Progress */}
-              {isImporting && importProgress > 0 && (
+              {isImporting && (
                 <div className="mb-3">
                   <ProgressBar
                     now={importProgress}
@@ -419,7 +428,7 @@ export function BackupSection(): React.ReactElement {
                     striped
                   />
                   <p className="text-muted small mt-2 mb-0">
-                    ⏳ Importing your data... Please do not close this window.
+                    {isUploading ? 'Uploading your backup...' : 'Importing your data...'} Please do not close this window.
                   </p>
                 </div>
               )}

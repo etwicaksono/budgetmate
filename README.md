@@ -321,6 +321,38 @@ Interactive API docs are available at `/api-docs` when the server is running.
 
 - `GET /api/v1/backup/export` - Export user data
 - `POST /api/v1/backup/import` - Import user data
+- `POST /api/v1/backup/import/upload` - Issue short-lived instructions for a direct backup upload
+
+Backup imports up to 4 MiB go directly to the API. Backups over 4 MiB and up to
+10 MiB upload directly from the browser to private storage to avoid the default
+Vercel Function request limit. `BACKUP_STORAGE_PROVIDER` defaults to `vercel-blob`,
+the only adapter currently implemented. To enable large imports with it, create
+a **Private** Blob store in the Vercel dashboard, connect it to the project, and
+make sure `BLOB_READ_WRITE_TOKEN` is set for the deployment that runs the API.
+Redeploy after adding the variable. Keep the token server-side (do not prefix it
+with `NEXT_PUBLIC_`). No Blob configuration is required for smaller backups.
+
+The import API reads the temporary upload under the authenticated user's
+namespace and deletes it after reading, even when validation fails. Abandoned
+uploads or uploads whose deletion fails expire automatically using Blob's
+one-day TTL. The 10 MiB limit still applies because the import parses and
+validates the entire JSON backup before writing data. See
+[Vercel Blob client uploads](https://vercel.com/docs/vercel-blob/client-upload).
+
+To add another provider, implement the
+[`BackupStorage` contract](src/lib/backupStorage/storage.server.ts) and register
+it in `getBackupStorage`. The adapter issues a short-lived upload for a single
+server-derived key and opens the exact private object as a stream with a way to
+remove it. Configure automatic expiry or scheduled cleanup for abandoned uploads.
+The adapter must not expose long-lived credentials to the browser.
+
+If the new provider uses a different browser upload protocol, add its instructions
+to the [session contract](src/lib/backupStorage/contract.ts) and its handler to the
+[browser dispatcher](src/lib/backupStorage/upload.client.ts). S3 and MinIO could
+share a presigned HTTP upload handler. Google Drive would need an adapter that
+maps the server-derived key to a private Drive file and handles resumable upload
+and cleanup. Switching providers does not migrate temporary objects: let
+in-flight imports finish before switching, or upload those files again afterward.
 
 ### User
 

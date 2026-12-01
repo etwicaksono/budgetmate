@@ -1,7 +1,7 @@
 /**
  * Backup Import API Endpoint
  *
- * POST /api/v1/backup/import?mode=replace|merge
+ * POST /api/v1/backup/import?mode=replace|merge[&uploadId=...]
  *
  * Imports and restores user data from backup JSON file.
  * Uses SSE (Server-Sent Events) to stream progress updates.
@@ -13,7 +13,7 @@ import type { Prisma } from '@prisma/client';
 import { SavedFilterContext } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { requireAuth } from '@/lib/auth/middleware';
-import { commonErrors } from '@/lib/api/response';
+import { commonErrors, errorResponse } from '@/lib/api/response';
 import { BackupDataSchema, isVersionCompatible } from '@/lib/validation/backupSchemas';
 import {
   dedupePairs,
@@ -21,6 +21,7 @@ import {
   resolveAnalyticFlag,
   resolveImportId,
 } from '@/lib/api/backupImport';
+import { BackupInputError, readBackupJson, readUploadedBackup } from '@/lib/api/backupUpload';
 import { createId } from '@paralleldrive/cuid2';
 import crypto from 'crypto';
 import { logError } from '@/lib/logger';
@@ -108,8 +109,11 @@ export async function POST(request: NextRequest) {
       return commonErrors.badRequest('Invalid import mode. Use "replace" or "merge"');
     }
 
-    // Parse and validate request body
-    const body = await request.json();
+    // Small backups arrive in the request. Larger ones were uploaded directly to Blob.
+    const uploadId = request.nextUrl.searchParams.get('uploadId');
+    const body = uploadId === null
+      ? await readBackupJson(request.body)
+      : await readUploadedBackup(userId, uploadId);
     const validationResult = BackupDataSchema.safeParse(body);
 
     if (!validationResult.success) {
@@ -139,7 +143,7 @@ export async function POST(request: NextRequest) {
     // the JSON.stringify output and would cause checksum mismatches.
     if (backupData.metadata.checksum) {
       const expectedChecksum = backupData.metadata.checksum;
-      const rawDataString = JSON.stringify(body.data);
+      const rawDataString = JSON.stringify((body as { data: unknown }).data);
       const computedChecksum = crypto
         .createHash('sha256')
         .update(rawDataString)
@@ -916,6 +920,9 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (error) {
+    if (error instanceof BackupInputError) {
+      return errorResponse(error.code, error.message, error.status);
+    }
     logError('Import error:', error);
 
     if (error instanceof Error) {
