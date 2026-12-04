@@ -32,6 +32,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# Private screenshots used to generate the public homepage demos
+/public/images/*-screen.png
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

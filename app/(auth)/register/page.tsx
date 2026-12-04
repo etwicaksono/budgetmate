@@ -226,9 +226,9 @@ function RegisterPageContent(): React.ReactElement {
 
           {/* Learn More */}
           <p className="learn-more">
-            <button className="link-button" type="button">
+            <Link href="/" className="link-button">
               Learn more about how BudgetMate works
-            </button>
+            </Link>
           </p>
 
           {/* Terms and Privacy */}

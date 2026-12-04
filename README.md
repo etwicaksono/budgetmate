@@ -421,6 +421,17 @@ All event names and payloads are defined in a single `AppEventMap` type for comp
 
 ## Development
 
+### Homepage previews
+
+The original screenshots are not tracked on `main`. To regenerate the six WebP
+demos in `public/images/demo/`, supply the private `public/images/*-screen.png`
+files locally and run `node scripts/generate-home-previews.cjs`. The generator
+combines reviewed interface elements with fictional records. Review the crops
+again if a source image changes, and commit only the resulting WebPs.
+
+The original screenshot URLs are rewritten to the demos by `proxy.ts`. Do not
+serve the original PNGs directly from a CDN or a static copy of `public/`.
+
 ### Code Quality
 
 ```bash
