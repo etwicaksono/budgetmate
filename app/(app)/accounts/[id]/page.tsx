@@ -22,31 +22,10 @@ import PeriodRangeSelector from '@/components/period/PeriodRangeSelector';
 import { isTransferTransaction } from '@/utils/transferUtils';
 import { useTransactionActions } from '@/hooks/useTransactionActions';
 
-import {
-  FaWallet,
-  FaUniversity,
-  FaPiggyBank,
-  FaCreditCard,
-  FaMoneyBillWave,
-  FaChartLine,
-  FaGift,
-  FaShieldAlt,
-  FaHandHoldingUsd,
-  FaHome,
-  FaExclamationTriangle,
-} from 'react-icons/fa';
-import type { IconType } from 'react-icons';
+import { getAccountIconComponent } from '@/utils/iconUtils';
 
 import '../Accounts.css'; // Reuse styles from accounts
 import { logError } from '@/lib/logger';
-
-const getIconComponent = (iconName: string): IconType => {
-  const iconMap: Record<string, IconType> = {
-    FaWallet, FaUniversity, FaPiggyBank, FaCreditCard, FaMoneyBillWave,
-    FaChartLine, FaGift, FaShieldAlt, FaHandHoldingUsd, FaHome, FaExclamationTriangle,
-  };
-  return iconMap[iconName] || FaWallet;
-};
 
 const lightenColor = (color: string, percent = 85): string => {
   if (!color) return '#f8f9fa';
@@ -149,7 +128,7 @@ const RecordsTab = ({ accountId }: { accountId: string }) => {
       else setIsLoadingMore(true);
 
       const startDateTime = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-      const endDateTime = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
+      const endDateTime = dateRange.end ? new Date(dateRange.end + 'T23:59:59.999').toISOString() : undefined;
 
       const filters: import('@/services/transactionService').TransactionFilters = { account_id: accountId, page: pageNum };
       if (startDateTime) filters.start_date = startDateTime;
@@ -258,13 +237,16 @@ const RecordsTab = ({ accountId }: { accountId: string }) => {
   }, [transactions, parentCategoryColors, categoryTree]);
 
   const handleSelectRecord = useCallback((recordId: string) => {
+    if (selectedTransactionIds.has(recordId)) {
+      setIsGlobalSelectAll(false);
+    }
     setSelectedTransactionIds(prev => {
       const newSet = new Set(prev);
-      if (newSet.has(recordId)) { newSet.delete(recordId); setIsGlobalSelectAll(false); }
+      if (newSet.has(recordId)) { newSet.delete(recordId); }
       else { newSet.add(recordId); }
       return newSet;
     });
-  }, []);
+  }, [selectedTransactionIds]);
 
   const handleSelectAll = useCallback(() => {
     if (selectedTransactionIds.size === transactions.length) {
@@ -405,7 +387,7 @@ export default function AccountDetailPage() {
 
   if (!account) return null;
 
-  const IconComponent = getIconComponent(account.icon);
+  const IconComponent = getAccountIconComponent(account.icon);
   const bgColor = lightenColor(account.color);
 
   return (

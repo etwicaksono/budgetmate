@@ -21,7 +21,9 @@ export default [
       'tailwind.config.ts',
       'next.config.js',
       'generate-icons.js',
-      'public/sw.js'
+      'public/sw.js',
+      // Local browser-automation scratch files (git-ignored, not production code)
+      '.playwright-mcp/**'
     ]
   },
   js.configs.recommended,

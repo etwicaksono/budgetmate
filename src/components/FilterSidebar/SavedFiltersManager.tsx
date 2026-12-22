@@ -1,30 +1,14 @@
 import React, { useState } from 'react';
-import { Dropdown, Form, Button, Modal, OverlayTrigger, Tooltip } from 'react-bootstrap';
-import Swal from 'sweetalert2';
-import { FaFilter, FaSave, FaBookmark, FaInfoCircle, FaGripVertical } from 'react-icons/fa';
+import { Dropdown, Form, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { FaFilter, FaSave, FaBookmark, FaInfoCircle } from 'react-icons/fa';
 import { RiListSettingsLine } from 'react-icons/ri';
-import {
-  DndContext,
-  closestCenter,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  DragEndEvent,
-} from '@dnd-kit/core';
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
-  useSortable,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
 
 import { renderIcon } from './FilterSidebar.utils';
 import { ClearButton } from '@/components/common/ClearButton';
+import { ManageFiltersModal } from './saved-filters/ManageFiltersModal';
+import { SaveFilterNameModal } from './saved-filters/SaveFilterNameModal';
+import type { RenameState } from './saved-filters/types';
 import type { FilterSidebarProps } from './FilterSidebar.types';
-import type { SavedFilter } from '@/services/savedFilterService';
 
 type SavedFiltersManagerProps = Pick<
   FilterSidebarProps,
@@ -57,7 +41,7 @@ export const SavedFiltersManager: React.FC<SavedFiltersManagerProps> = ({
 }) => {
   const [showSavedFilters, setShowSavedFilters] = useState(false);
   const [showManageModal, setShowManageModal] = useState(false);
-  const [renameState, setRenameState] = useState<{ id: string; value: string } | null>(null);
+  const [renameState, setRenameState] = useState<RenameState>(null);
 
   const [showSaveDropdown, setShowSaveDropdown] = useState(false);
   const [showSaveAsNewModal, setShowSaveAsNewModal] = useState(false);
@@ -74,6 +58,53 @@ export const SavedFiltersManager: React.FC<SavedFiltersManagerProps> = ({
   const activeFilterName = activeFilterId
     ? savedFilters.find((f) => f.id === activeFilterId)?.name ?? ''
     : '';
+
+  const handleSaveModalChange = (value: string) => {
+    setSaveModalName(value);
+    setSaveModalError(null);
+  };
+
+  const closeSaveAsNewModal = () => {
+    setShowSaveAsNewModal(false);
+    setSaveModalName('');
+    setSaveModalError(null);
+  };
+
+  const closeUpdateModal = () => {
+    setShowUpdateModal(false);
+    setSaveModalName('');
+    setSaveModalError(null);
+  };
+
+  const submitSaveAsNew = async () => {
+    if (!saveModalName.trim()) return;
+    setSaveModalLoading(true);
+    const result = await onSaveFilter(saveModalName.trim());
+    setSaveModalLoading(false);
+    if (result?.duplicateName) {
+      setSaveModalError(`"${saveModalName.trim()}" already exists`);
+    } else if (!result?.success) {
+      setSaveModalError('Failed to save filter. Please try again.');
+    } else {
+      closeSaveAsNewModal();
+    }
+  };
+
+  const submitUpdateFilter = async () => {
+    if (!saveModalName.trim() || !activeFilterId) return;
+    setSaveModalLoading(true);
+    const result = onUpdateFilter
+      ? await onUpdateFilter(activeFilterId, saveModalName.trim())
+      : { success: false };
+    setSaveModalLoading(false);
+    if (result?.duplicateName) {
+      setSaveModalError(`"${saveModalName.trim()}" already exists`);
+    } else if (!result?.success) {
+      setSaveModalError('Failed to save filter. Please try again.');
+    } else {
+      closeUpdateModal();
+    }
+  };
 
   return (
     <>
@@ -289,162 +320,32 @@ export const SavedFiltersManager: React.FC<SavedFiltersManagerProps> = ({
       </div>
 
       {/* Save As New Modal */}
-      <Modal
+      <SaveFilterNameModal
         show={showSaveAsNewModal}
-        onHide={() => {
-          setShowSaveAsNewModal(false);
-          setSaveModalName('');
-          setSaveModalError(null);
-        }}
-        centered
-        size="sm"
-      >
-        <Modal.Header closeButton>
-          <Modal.Title style={{ fontSize: '16px', fontWeight: 600 }}>Save Filter</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <Form.Group>
-            <Form.Label style={{ fontSize: '14px', fontWeight: 500 }}>Name</Form.Label>
-            <Form.Control
-              autoFocus
-              type="text"
-              placeholder="e.g. Food & Dining"
-              value={saveModalName}
-              isInvalid={!!saveModalError}
-              onChange={(e) => {
-                setSaveModalName(e.target.value);
-                setSaveModalError(null);
-              }}
-              onKeyDown={async (e) => {
-                if (e.key === 'Enter' && saveModalName.trim()) {
-                  setSaveModalLoading(true);
-                  const result = await onSaveFilter(saveModalName.trim());
-                  setSaveModalLoading(false);
-                  if (result?.duplicateName) {
-                    setSaveModalError(`"${saveModalName.trim()}" already exists`);
-                  } else if (!result?.success) {
-                    setSaveModalError('Failed to save filter. Please try again.');
-                  } else {
-                    setShowSaveAsNewModal(false);
-                    setSaveModalName('');
-                    setSaveModalError(null);
-                  }
-                }
-              }}
-            />
-            {saveModalError && (
-              <Form.Control.Feedback type="invalid">{saveModalError}</Form.Control.Feedback>
-            )}
-          </Form.Group>
-        </Modal.Body>
-        <Modal.Footer className="border-0 pt-0">
-          <Button
-            variant="primary"
-            className="w-100"
-            disabled={!saveModalName.trim() || saveModalLoading}
-            style={{ fontWeight: 500 }}
-            onClick={async () => {
-              if (!saveModalName.trim()) return;
-              setSaveModalLoading(true);
-              const result = await onSaveFilter(saveModalName.trim());
-              setSaveModalLoading(false);
-              if (result?.duplicateName) {
-                setSaveModalError(`"${saveModalName.trim()}" already exists`);
-              } else if (!result?.success) {
-                setSaveModalError('Failed to save filter. Please try again.');
-              } else {
-                setShowSaveAsNewModal(false);
-                setSaveModalName('');
-                setSaveModalError(null);
-              }
-            }}
-          >
-            {saveModalLoading ? 'Saving…' : 'Save'}
-          </Button>
-        </Modal.Footer>
-      </Modal>
+        onHide={closeSaveAsNewModal}
+        title="Save Filter"
+        placeholder="e.g. Food & Dining"
+        name={saveModalName}
+        error={saveModalError}
+        loading={saveModalLoading}
+        canSubmit={true}
+        onChange={handleSaveModalChange}
+        onSubmit={submitSaveAsNew}
+      />
 
       {/* Update Existing Modal */}
-      <Modal
+      <SaveFilterNameModal
         show={showUpdateModal}
-        onHide={() => {
-          setShowUpdateModal(false);
-          setSaveModalName('');
-          setSaveModalError(null);
-        }}
-        centered
-        size="sm"
-      >
-        <Modal.Header closeButton>
-          <Modal.Title style={{ fontSize: '16px', fontWeight: 600 }}>
-            Update {activeFilterName}
-          </Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <Form.Group>
-            <Form.Label style={{ fontSize: '14px', fontWeight: 500 }}>Name</Form.Label>
-            <Form.Control
-              autoFocus
-              type="text"
-              placeholder="Filter name…"
-              value={saveModalName}
-              isInvalid={!!saveModalError}
-              onChange={(e) => {
-                setSaveModalName(e.target.value);
-                setSaveModalError(null);
-              }}
-              onKeyDown={async (e) => {
-                if (e.key === 'Enter' && saveModalName.trim() && activeFilterId) {
-                  setSaveModalLoading(true);
-                  const result = onUpdateFilter
-                    ? await onUpdateFilter(activeFilterId, saveModalName.trim())
-                    : { success: false };
-                  setSaveModalLoading(false);
-                  if (result?.duplicateName) {
-                    setSaveModalError(`"${saveModalName.trim()}" already exists`);
-                  } else if (!result?.success) {
-                    setSaveModalError('Failed to save filter. Please try again.');
-                  } else {
-                    setShowUpdateModal(false);
-                    setSaveModalName('');
-                    setSaveModalError(null);
-                  }
-                }
-              }}
-            />
-            {saveModalError && (
-              <Form.Control.Feedback type="invalid">{saveModalError}</Form.Control.Feedback>
-            )}
-          </Form.Group>
-        </Modal.Body>
-        <Modal.Footer className="border-0 pt-0">
-          <Button
-            variant="primary"
-            className="w-100"
-            disabled={!saveModalName.trim() || saveModalLoading}
-            style={{ fontWeight: 500 }}
-            onClick={async () => {
-              if (!saveModalName.trim() || !activeFilterId) return;
-              setSaveModalLoading(true);
-              const result = onUpdateFilter
-                ? await onUpdateFilter(activeFilterId, saveModalName.trim())
-                : { success: false };
-              setSaveModalLoading(false);
-              if (result?.duplicateName) {
-                setSaveModalError(`"${saveModalName.trim()}" already exists`);
-              } else if (!result?.success) {
-                setSaveModalError('Failed to save filter. Please try again.');
-              } else {
-                setShowUpdateModal(false);
-                setSaveModalName('');
-                setSaveModalError(null);
-              }
-            }}
-          >
-            {saveModalLoading ? 'Saving…' : 'Save'}
-          </Button>
-        </Modal.Footer>
-      </Modal>
+        onHide={closeUpdateModal}
+        title={`Update ${activeFilterName}`}
+        placeholder="Filter name…"
+        name={saveModalName}
+        error={saveModalError}
+        loading={saveModalLoading}
+        canSubmit={canUpdateFilter}
+        onChange={handleSaveModalChange}
+        onSubmit={submitUpdateFilter}
+      />
 
       <ManageFiltersModal
         show={showManageModal}
@@ -457,228 +358,5 @@ export const SavedFiltersManager: React.FC<SavedFiltersManagerProps> = ({
         onReorderFilter={onReorderFilter}
       />
     </>
-  );
-};
-
-// --- Subcomponents for Manage Filters Modal ---
-
-interface ManageFiltersModalProps {
-  show: boolean;
-  onHide: () => void;
-  savedFilters: SavedFilter[];
-  renameState: { id: string; value: string } | null;
-  setRenameState: (state: { id: string; value: string } | null) => void;
-  onRenameFilter: (id: string, name: string) => Promise<{ success: boolean; duplicateName?: boolean }>;
-  onDeleteFilter: (id: string) => void;
-  onReorderFilter: (newOrderIds: string[]) => void;
-}
-
-const ManageFiltersModal: React.FC<ManageFiltersModalProps> = ({
-  show,
-  onHide,
-  savedFilters,
-  renameState,
-  setRenameState,
-  onRenameFilter,
-  onDeleteFilter,
-  onReorderFilter,
-}) => {
-  const sensors = useSensors(
-    useSensor(PointerSensor),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
-  );
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (over && active.id !== over.id) {
-      const oldIndex = savedFilters.findIndex((f) => f.id === active.id);
-      const newIndex = savedFilters.findIndex((f) => f.id === over.id);
-      const newOrderIds = arrayMove(savedFilters, oldIndex, newIndex).map(f => f.id);
-      onReorderFilter(newOrderIds);
-    }
-  };
-
-  return (
-    <Modal show={show} onHide={onHide} centered>
-      <Modal.Header closeButton>
-        <Modal.Title>Manage Saved Filters</Modal.Title>
-      </Modal.Header>
-      <Modal.Body className="p-0">
-        {savedFilters.length === 0 ? (
-          <div className="p-4 text-center text-muted">No saved filters.</div>
-        ) : (
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
-          >
-            <SortableContext
-              items={savedFilters.map((f) => f.id)}
-              strategy={verticalListSortingStrategy}
-            >
-              <ul className="list-group list-group-flush">
-                {savedFilters.map((filter) => (
-                  <SortableFilterItem
-                    key={filter.id}
-                    filter={filter}
-                    renameState={renameState}
-                    setRenameState={setRenameState}
-                    onRenameFilter={onRenameFilter}
-                    onDeleteFilter={onDeleteFilter}
-                  />
-                ))}
-              </ul>
-            </SortableContext>
-          </DndContext>
-        )}
-      </Modal.Body>
-      <Modal.Footer>
-        <Button variant="secondary" onClick={onHide}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
-  );
-};
-
-interface SortableFilterItemProps {
-  filter: SavedFilter;
-  renameState: { id: string; value: string } | null;
-  setRenameState: (state: { id: string; value: string } | null) => void;
-  onRenameFilter: (id: string, name: string) => Promise<{ success: boolean; duplicateName?: boolean }>;
-  onDeleteFilter: (id: string) => void;
-}
-
-const SortableFilterItem: React.FC<SortableFilterItemProps> = ({
-  filter,
-  renameState,
-  setRenameState,
-  onRenameFilter,
-  onDeleteFilter,
-}) => {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: filter.id });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    zIndex: isDragging ? 1 : 0,
-    boxShadow: isDragging ? '0 5px 15px rgba(0, 0, 0, 0.15)' : 'none',
-  };
-
-  return (
-    <li
-      ref={setNodeRef}
-      style={style}
-      className={`list-group-item d-flex align-items-center justify-content-between p-3 bg-white ${isDragging ? 'opacity-75' : ''}`}
-    >
-      <div className="d-flex align-items-center flex-grow-1 overflow-hidden">
-        <div
-          {...attributes}
-          {...listeners}
-          className="me-3 text-muted d-flex align-items-center justify-content-center"
-          style={{ cursor: isDragging ? 'grabbing' : 'grab', width: '20px', height: '100%', outline: 'none' }}
-          title="Drag to reorder"
-        >
-          <FaGripVertical />
-        </div>
-        {renameState?.id === filter.id ? (
-          <Form.Control
-            autoFocus
-            size="sm"
-            type="text"
-            value={renameState.value}
-            onChange={(e) => setRenameState({ id: filter.id, value: e.target.value })}
-            onKeyDown={async (e) => {
-              if (e.key === 'Enter' && renameState.value.trim()) {
-                const result = await onRenameFilter(filter.id, renameState.value.trim());
-                if (result.duplicateName) {
-                  Swal.fire({ icon: 'error', title: 'Name already exists', text: `You already have a filter named "${renameState.value.trim()}".`, confirmButtonColor: '#0d6efd' });
-                } else {
-                  setRenameState(null);
-                }
-              }
-              if (e.key === 'Escape') setRenameState(null);
-            }}
-            onBlur={(e) => {
-              const listItem = e.currentTarget.closest('li');
-              if (listItem && !listItem.contains(e.relatedTarget as Node)) {
-                setRenameState(null);
-              }
-            }}
-            className="me-3"
-          />
-        ) : (
-          <span className="fw-medium text-truncate me-3" style={{ fontSize: '15px', userSelect: 'none' }}>{filter.name}</span>
-        )}
-      </div>
-
-      <div className="d-flex align-items-center gap-2 flex-shrink-0">
-        {renameState?.id === filter.id ? (
-          <Button
-            variant="link"
-            className="p-0 text-primary text-decoration-none"
-            aria-label={`Save rename for ${filter.name}`}
-            title="Save"
-            onClick={async (e) => {
-              e.preventDefault();
-              if (renameState.value.trim()) {
-                const result = await onRenameFilter(filter.id, renameState.value.trim());
-                if (result.duplicateName) {
-                  Swal.fire({ icon: 'error', title: 'Name already exists', text: `You already have a filter named "${renameState.value.trim()}".`, confirmButtonColor: '#0d6efd' });
-                } else {
-                  setRenameState(null);
-                }
-              } else {
-                setRenameState(null);
-              }
-            }}
-          >
-            ✓ Save
-          </Button>
-        ) : (
-          <Button
-            variant="link"
-            className="p-0 text-muted text-decoration-none"
-            aria-label={`Rename ${filter.name}`}
-            title="Rename"
-            onClick={() => setRenameState({ id: filter.id, value: filter.name })}
-          >
-            ✏️ Edit
-          </Button>
-        )}
-
-        <Button
-          variant="link"
-          className="p-0 text-danger text-decoration-none ms-2"
-          aria-label={`Delete ${filter.name}`}
-          onClick={async () => {
-            const result = await Swal.fire({
-              icon: 'warning',
-              title: 'Delete Filter',
-              html: `Delete <strong>${filter.name}</strong>?<br><small class="text-muted">This cannot be undone.</small>`,
-              showCancelButton: true,
-              confirmButtonText: 'Yes, delete it',
-              cancelButtonText: 'Cancel',
-              confirmButtonColor: '#dc3545',
-              cancelButtonColor: '#6c757d',
-              reverseButtons: true,
-            });
-            if (!result.isConfirmed) return;
-            onDeleteFilter(filter.id);
-          }}
-        >
-          🗑️ Delete
-        </Button>
-      </div>
-    </li>
   );
 };

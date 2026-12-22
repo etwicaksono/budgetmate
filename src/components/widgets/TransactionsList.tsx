@@ -3,7 +3,7 @@
 import React, { useRef, useEffect } from 'react';
 import { ListGroup, Spinner } from 'react-bootstrap';
 import { format, parseISO } from 'date-fns';
-import * as FaIcons from 'react-icons/fa';
+import { resolveFaIconComponent } from '@/utils/iconUtils';
 import { currencyFormatService } from '@/services/currencyFormatService';
 import '@/components/Records/Records.css';
 
@@ -55,15 +55,6 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
 }) => {
   const observerTarget = useRef<HTMLDivElement>(null);
 
-  const resolveIconComponent = (
-    iconName?: string
-  ): React.ComponentType<{ size?: number }> | undefined => {
-    if (!iconName) return undefined;
-    if (!Object.hasOwn(FaIcons, iconName)) return undefined;
-    const maybeIcon = (FaIcons as Record<string, React.ComponentType<{ size?: number }>>)[iconName];
-    return typeof maybeIcon === 'function' ? maybeIcon : undefined;
-  };
-
   useEffect(() => {
     if (!onLoadMore) return;
 
@@ -105,7 +96,7 @@ export const TransactionsList: React.FC<TransactionsListProps> = ({
     }}>
       <ListGroup variant="flush">
         {transactions.map((transaction) => {
-          const CategoryIcon = resolveIconComponent(transaction.categoryIcon);
+          const CategoryIcon = resolveFaIconComponent(transaction.categoryIcon);
           
           return (
             <ListGroup.Item

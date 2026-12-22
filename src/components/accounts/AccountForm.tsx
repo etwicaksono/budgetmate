@@ -5,6 +5,7 @@ import { Form, Row, Col, Button, Alert, InputGroup, Modal } from 'react-bootstra
 import { FaWallet, FaUniversity, FaPiggyBank, FaCreditCard, FaMoneyBillWave, FaSearch, FaEllipsisH } from 'react-icons/fa';
 import * as FaIcons from 'react-icons/fa';
 import type { IconType } from 'react-icons';
+import { getIconComponent } from '@/utils/iconUtils';
 import { AmountInput } from '@/components/transaction/AmountInput';
 import { AccountType } from '@prisma/client';
 
@@ -46,14 +47,6 @@ const COLOR_PRESETS = [
   '#16a34a', '#0891b2', '#ca8a04', '#dc2626',
   '#7c3aed', '#ea580c', '#0284c7', '#65a30d',
 ];
-
-function getIconComponent(iconName: string): IconType {
-  const iconOption = ICON_OPTIONS.find((opt) => opt.value === iconName);
-  if (iconOption) return iconOption.icon;
-  const icon = FaIcons[iconName as keyof typeof FaIcons];
-  if (icon && typeof icon === 'function') return icon as IconType;
-  return FaWallet;
-}
 
 export function AccountForm({
   formData,
@@ -99,7 +92,7 @@ export function AccountForm({
     setIconSearch('');
   };
 
-  const IconPreview = getIconComponent(formData.icon);
+  const IconPreview = getIconComponent(formData.icon, FaWallet, ICON_OPTIONS);
   const initialBalance = Number.parseFloat(formData.initial_balance) || 0;
 
   return (

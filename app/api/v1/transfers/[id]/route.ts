@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { z } from 'zod';
-
 import { prisma } from '@/lib/db/prisma';
 import { requireAuth } from '@/lib/auth/middleware';
 import { successResponse, errorResponse, commonErrors } from '@/lib/api/response';
 import { handlePrismaError } from '@/lib/api/prisma-errors';
 import { resolveRouteParam } from '@/lib/api/params';
+import { UpdateTransferSchema } from '@/lib/validation/transfer';
 import { logError } from '@/lib/logger';
 
 interface RouteParams {
@@ -85,15 +84,6 @@ export async function GET(request: NextRequest, context: RouteParams): Promise<N
   }
 }
 
-// Validation schema for updating transfer
-const UpdateTransferSchema = z.object({
-  date: z.string().optional(),
-  from_account_id: z.string().optional(),
-  to_account_id: z.string().optional(),
-  amount: z.number().optional(),
-  description: z.string().optional()
-});
-
 // PUT - Update transfer and its linked transactions
 export async function PUT(request: NextRequest, context: RouteParams): Promise<NextResponse> {
   const authResult = await requireAuth(request);
@@ -111,12 +101,18 @@ export async function PUT(request: NextRequest, context: RouteParams): Promise<N
 
   try {
     const body = await request.json();
-    const data = UpdateTransferSchema.parse(body);
+    const validation = UpdateTransferSchema.safeParse(body);
 
-    // Validate destination account is not empty string
-    if (data.to_account_id === '') {
-      return errorResponse('VALIDATION_ERROR', 'Destination account is required', 400);
+    if (!validation.success) {
+      return errorResponse(
+        'VALIDATION_ERROR',
+        'Validation failed',
+        400,
+        validation.error.errors
+      );
     }
+
+    const data = validation.data;
 
     // Check if transfer exists and belongs to user
     const existingTransferRaw = await prisma.transfer.findFirst({
@@ -259,10 +255,6 @@ export async function PUT(request: NextRequest, context: RouteParams): Promise<N
     return successResponse(response, { message: 'Transfer updated successfully' });
 
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      const firstError = error.errors[0];
-      return errorResponse('VALIDATION_ERROR', firstError?.message || 'Validation error', 400);
-    }
     const prismaError = handlePrismaError(error, 'Transfer', 'update');
     if (prismaError) return prismaError;
     logError('Unexpected error:', error);

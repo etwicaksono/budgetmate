@@ -89,10 +89,16 @@ export default function Header(): React.ReactElement {
 
   const handleLogout = useCallback(async (): Promise<void> => {
     try {
+      // Only redirects after the server confirmed the session was revoked.
       await logout();
       router.push('/login');
     } catch (error) {
       logError('Logout failed:', error);
+      await Swal.fire({
+        icon: 'error',
+        title: 'Logout failed',
+        text: 'The session could not be ended on the server. Please check your connection and try again.',
+      });
     }
   }, [logout, router]);
 

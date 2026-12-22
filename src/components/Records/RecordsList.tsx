@@ -2,6 +2,7 @@ import React from 'react';
 import { Form, Card } from 'react-bootstrap';
 import { FaCheck, FaTrash } from 'react-icons/fa';
 import * as FaIcons from 'react-icons/fa';
+import { resolveFaIconComponent } from '@/utils/iconUtils';
 import { useFormattedCurrency } from '@/hooks/useFormattedCurrency';
 import './Records.css';
 
@@ -81,23 +82,6 @@ export const RecordsList: React.FC<RecordsListProps> = ({
     }
   };
 
-  const resolveIconComponent = (
-    iconName?: string
-  ): React.ComponentType<{ size?: number }> | undefined => {
-    if (!iconName) {
-      return undefined;
-    }
-
-    if (!Object.hasOwn(FaIcons, iconName)) {
-      return undefined;
-    }
-
-    const maybeIcon = FaIcons[iconName as keyof typeof FaIcons];
-    return typeof maybeIcon === 'function'
-      ? (maybeIcon as React.ComponentType<{ size?: number }>)
-      : undefined;
-  };
-
   if (Object.entries(groupedTransactions).length === 0) {
     return (
       <div className="records-empty">
@@ -174,7 +158,7 @@ export const RecordsList: React.FC<RecordsListProps> = ({
 
             <div className="records-transactions">
               {dayTransactions.map((transaction) => {
-                const CategoryIcon = resolveIconComponent(transaction.categoryIcon);
+                const CategoryIcon = resolveFaIconComponent(transaction.categoryIcon);
                 const isSelected = selectedRecords.has(transaction.id);
 
                 return (

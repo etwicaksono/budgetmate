@@ -63,11 +63,42 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       prisma.transfer.count({ where })
     ]);
 
-    // Transform response
-    const transformedTransfers = await Promise.all(transfers.map(async transfer => {
-      const from_account_rel = await prisma.account.findUnique({ where: { id: transfer.from_account }, select: { id: true, name: true, icon: true, color: true } });
-      const to_account_rel = await prisma.account.findUnique({ where: { id: transfer.to_account }, select: { id: true, name: true, icon: true, color: true } });
-      const transactions_rel = await prisma.transaction.findMany({ where: { transfer_id: transfer.id, deleted_at: null }, select: { id: true, type: true, account_id: true } });
+    // Transform response. Accounts and linked transactions are hydrated in two
+    // batched queries (one each) instead of three queries per transfer.
+    const accountIds = [...new Set(transfers.flatMap((t) => [t.from_account, t.to_account]))];
+    const [accounts, transactions] = transfers.length > 0
+      ? await Promise.all([
+          prisma.account.findMany({
+            where: { id: { in: accountIds }, user_id: user.user_id },
+            select: { id: true, name: true, icon: true, color: true },
+          }),
+          prisma.transaction.findMany({
+            where: { transfer_id: { in: transfers.map((t) => t.id) }, user_id: user.user_id, deleted_at: null },
+            select: { id: true, type: true, account_id: true, transfer_id: true },
+          }),
+        ])
+      : [[], []];
+
+    const accountById = new Map(accounts.map((account) => [account.id, account]));
+    const transactionsByTransfer = new Map<string, typeof transactions>();
+    for (const transaction of transactions) {
+      // transfer_id is nullable on the model but always set for rows matched by the `in` filter
+      const transferId = transaction.transfer_id;
+      if (!transferId) continue;
+      const legs = transactionsByTransfer.get(transferId);
+      if (legs) {
+        legs.push(transaction);
+      } else {
+        transactionsByTransfer.set(transferId, [transaction]);
+      }
+    }
+
+    const transformedTransfers = transfers.map((transfer) => {
+      const from_account_rel = accountById.get(transfer.from_account) ?? null;
+      const to_account_rel = accountById.get(transfer.to_account) ?? null;
+      const transactions_rel = (transactionsByTransfer.get(transfer.id) ?? []).map(
+        ({ id, type, account_id }) => ({ id, type, account_id })
+      );
 
       return {
         id: transfer.id,
@@ -82,7 +113,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         created_at: transfer.created_at,
         updated_at: transfer.updated_at
       };
-    }));
+    });
 
     return successResponse(
       transformedTransfers,

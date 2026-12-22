@@ -4,10 +4,7 @@ import React, {
   useMemo,
   useRef,
   useState,
-  type ChangeEvent,
-  type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { Form } from 'react-bootstrap';
 import { FaCaretDown, FaCaretRight } from 'react-icons/fa';
 import type { ComponentType } from 'react';
 import type { IconType } from 'react-icons';
@@ -18,11 +15,20 @@ import {
   shift,
   autoUpdate,
 } from '@floating-ui/react';
-import { CategoryDropdownItem } from './CategoryDropdownItem';
+import { CategoryDropdownPanel } from './category-dropdown/CategoryDropdownPanel';
 import { ClearButton } from '@/components/common/ClearButton';
+import {
+  areAllCategoriesSelected,
+  filterCategoriesBySearch,
+  isCategorySelected as isCategorySelectedIn,
+  isParentIndeterminate as isParentIndeterminateIn,
+  nextSelectAllSelection,
+  shouldShowCategory as shouldShowCategoryIn,
+  toggleCategorySelection,
+  type CategoryColorMap,
+  type CategoryTree,
+} from '@/lib/filters/categoryDropdown';
 
-type CategoryTree = Record<string, string[] | undefined>;
-type CategoryColorMap = Record<string, string>;
 type IconComponent = ComponentType<{ className?: string; size?: number }>;
 
 interface CategoryDropdownProps {
@@ -40,12 +46,6 @@ interface CategoryDropdownProps {
   leadingIcon?: IconComponent | IconType | null;
 }
 
-const DEFAULT_COLOR = '#6c757d';
-
-const resolveCategoryColor = (value: string | null | undefined): string => {
-  return typeof value === 'string' && value.trim().length > 0 ? value : DEFAULT_COLOR;
-};
-
 const coerceIconComponent = (icon: IconComponent | IconType | undefined | null): IconComponent | null => {
   if (!icon) {
     return null;
@@ -55,15 +55,6 @@ const coerceIconComponent = (icon: IconComponent | IconType | undefined | null):
 
 const CaretDownIcon = coerceIconComponent(FaCaretDown);
 const CaretRightIcon = coerceIconComponent(FaCaretRight);
-
-const findParentForCategory = (category: string, categoryTree: CategoryTree): string | null => {
-  for (const [parent, children] of Object.entries(categoryTree)) {
-    if (Array.isArray(children) && children.includes(category)) {
-      return parent;
-    }
-  }
-  return null;
-};
 
 export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
   selectedCategories,
@@ -104,93 +95,19 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
   const LeadingIcon = coerceIconComponent(leadingIcon);
   const leadingPaddingLeft = LeadingIcon ? '2.5rem' : '0.75rem';
 
-  const { filteredCategories, directMatchParents } = useMemo(() => {
-    if (!categorySearch.trim()) {
-      return {
-        filteredCategories: allCategories,
-        directMatchParents: [] as string[],
-      };
-    }
-
-    const searchLower = categorySearch.toLowerCase();
-    const resultSet = new Set<string>();
-    const directParents: string[] = [];
-
-    Object.entries(categoryTree).forEach(([parent, children]) => {
-      if (parent.toLowerCase().includes(searchLower)) {
-        resultSet.add(parent);
-        directParents.push(parent);
-      }
-      if (Array.isArray(children)) {
-        children.forEach((child) => {
-          if (child.toLowerCase().includes(searchLower)) {
-            resultSet.add(child);
-          }
-        });
-      }
-    });
-
-    return {
-      filteredCategories: Array.from(resultSet),
-      directMatchParents: directParents,
-    };
-  }, [categorySearch, categoryTree, allCategories]);
+  const { filteredCategories, directMatchParents } = useMemo(
+    () => filterCategoriesBySearch(categorySearch, categoryTree, allCategories),
+    [categorySearch, categoryTree, allCategories],
+  );
 
   const shouldShowCategory = useCallback(
-    (category: string): boolean => {
-      if (!categorySearch.trim()) {
-        return true;
-      }
-
-      const parentChildren = categoryTree[category];
-      if (Array.isArray(parentChildren) && parentChildren.length > 0) {
-        return directMatchParents.includes(category);
-      }
-
-      const parent = findParentForCategory(category, categoryTree);
-      if (!parent) {
-        return true;
-      }
-
-      return !directMatchParents.includes(parent);
-    },
+    (category: string): boolean => shouldShowCategoryIn(category, categoryTree, categorySearch, directMatchParents),
     [categorySearch, categoryTree, directMatchParents],
   );
 
   const toggleCategory = useCallback(
     (category: string, options?: { isParent?: boolean }) => {
-      setSelectedCategories((previous) => {
-        if (isSingleSelect) {
-          return previous.includes(category) ? [] : [category];
-        }
-
-        if (options?.isParent) {
-          const children = categoryTree[category] ?? [];
-          if (children.length === 0) {
-            return previous.includes(category)
-              ? previous.filter((entry) => entry !== category)
-              : [...previous, category];
-          }
-
-          const allChildrenSelected = children.every((child) => previous.includes(child));
-          if (allChildrenSelected) {
-            return previous.filter(
-              (entry) => entry !== category && !children.includes(entry)
-            );
-          }
-
-          const combined = new Set(previous);
-          combined.delete(category);
-          children.forEach((child) => combined.add(child));
-          return Array.from(combined);
-        }
-
-        if (previous.includes(category)) {
-          return previous.filter((entry) => entry !== category);
-        }
-
-        return [...previous, category];
-      });
+      setSelectedCategories((previous) => toggleCategorySelection(previous, category, categoryTree, isSingleSelect, options));
 
       if (categorySearch) {
         setCategorySearch('');
@@ -200,31 +117,13 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
   );
 
   const isCategorySelected = useCallback(
-    (category: string, options?: { isParent?: boolean }): boolean => {
-      if (options?.isParent) {
-        const children = categoryTree[category] ?? [];
-        if (children.length === 0) {
-          return selectedCategories.includes(category);
-        }
-        return children.every((child) => selectedCategories.includes(child));
-      }
-
-      return selectedCategories.includes(category);
-    },
+    (category: string, options?: { isParent?: boolean }): boolean =>
+      isCategorySelectedIn(category, selectedCategories, categoryTree, options),
     [selectedCategories, categoryTree],
   );
 
   const isParentIndeterminate = useCallback(
-    (parentCategory: string): boolean => {
-      const children = categoryTree[parentCategory] ?? [];
-      if (children.length === 0) return false;
-      
-      const selectedChildrenCount = children.filter((child) => 
-        selectedCategories.includes(child)
-      ).length;
-      
-      return selectedChildrenCount > 0 && selectedChildrenCount < children.length;
-    },
+    (parentCategory: string): boolean => isParentIndeterminateIn(parentCategory, selectedCategories, categoryTree),
     [categoryTree, selectedCategories],
   );
 
@@ -232,14 +131,10 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
     setSelectedCategories([]);
   }, [setSelectedCategories]);
 
-  const areAllSelected = selectedCategories.length === allCategories.length && allCategories.length > 0;
+  const areAllSelected = areAllCategoriesSelected(selectedCategories, allCategories);
 
   const toggleSelectAll = useCallback(() => {
-    if (areAllSelected) {
-      setSelectedCategories([]);
-    } else {
-      setSelectedCategories([...allCategories]);
-    }
+    setSelectedCategories(nextSelectAllSelection(areAllSelected, allCategories));
   }, [areAllSelected, allCategories, setSelectedCategories]);
 
   useEffect(() => {
@@ -362,142 +257,29 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
             pointerEvents: 'auto',
           }}
         >
-          <div className="p-2 border-bottom">
-            <div className="position-relative">
-              <Form.Control
-                ref={inputRef}
-                type="text"
-                size="sm"
-                placeholder={searchPlaceholder}
-                value={categorySearch}
-                onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                  setCategorySearch(event.target.value);
-                }}
-                autoComplete="off"
-                onClick={(event: ReactMouseEvent<HTMLInputElement>) => {
-                  event.stopPropagation();
-                }}
-              />
-              {categorySearch && (
-                <ClearButton
-                  className="position-absolute top-50 end-0 translate-middle-y"
-                  onClick={() => {
-                    setCategorySearch('');
-                    focusInput();
-                  }}
-                />
-              )}
-            </div>
-          </div>
-          {!isSingleSelect && (
-            <div className="px-2 py-1 border-bottom bg-light">
-              <Form.Check
-                type="checkbox"
-                id="select-all-categories"
-                label={areAllSelected ? "Unselect All" : "Select All"}
-                checked={areAllSelected}
-                onChange={toggleSelectAll}
-                className="small text-muted mb-0"
-                style={{ cursor: 'pointer' }}
-              />
-            </div>
-          )}
-          <div style={{ maxHeight: '250px', overflowY: 'auto' }}>
-            {categorySearch ? (
-              filteredCategories.length === 0 ? (
-                <div className="p-3 text-center text-muted small">No categories found</div>
-              ) : (
-                filteredCategories
-                  .filter((category) => shouldShowCategory(category))
-                  .map((category) => {
-                    const childCategories = categoryTree[category] ?? [];
-                    const hasChildren = childCategories.length > 0;
-                    const parent = findParentForCategory(category, categoryTree);
-                    const color = parent ? resolveCategoryColor(parentCategoryColors[parent]) : resolveCategoryColor(parentCategoryColors[category]);
-                    const icon = parent ? categoryIcons[category] || categoryIcons[parent] : categoryIcons[category];
-                    const isSelected = isCategorySelected(category);
-
-                    return (
-                      <CategoryDropdownItem
-                        key={category}
-                        name={category}
-                        color={color}
-                        icon={icon}
-                        isSelected={isSelected}
-                        onClick={() => toggleCategory(category, { isParent: hasChildren })}
-                      />
-                    );
-                  })
-              )
-            ) : (
-              Object.entries(categoryTree).map(([parent, children]) => {
-                const parentColor = resolveCategoryColor(parentCategoryColors[parent]);
-                const parentIcon = categoryIcons[parent];
-                const childCategories = Array.isArray(children) ? children : [];
-                const hasChildren = childCategories.length > 0;
-                const parentSelection = isCategorySelected(parent, { isParent: true });
-                const parentIndeterminate = isParentIndeterminate(parent);
-                const isExpanded = expandedCategories[parent] === true;
-
-                return (
-                  <div key={parent}>
-                    <CategoryDropdownItem
-                      name={parent}
-                      color={parentColor}
-                      icon={parentIcon}
-                      isSelected={parentSelection}
-                      isIndeterminate={parentIndeterminate}
-                      onClick={() => {
-                        if (hasChildren) {
-                          setExpandedCategories((previous) => ({
-                            ...previous,
-                            [parent]: !previous[parent],
-                          }));
-                        } else {
-                          toggleCategory(parent, { isParent: hasChildren });
-                        }
-                      }}
-                      onCheckboxClick={() => {
-                        // If indeterminate, uncheck all; otherwise toggle normally
-                        if (parentIndeterminate) {
-                          setSelectedCategories((prev) => 
-                            prev.filter((cat) => !childCategories.includes(cat) && cat !== parent)
-                          );
-                        } else {
-                          toggleCategory(parent, { isParent: true });
-                        }
-                      }}
-                      isBold
-                      rightElement={
-                        hasChildren ? (
-                          <span style={{ color: parentColor }}>
-                            {CaretDownIcon && CaretRightIcon && (isExpanded ? <CaretDownIcon size={12} /> : <CaretRightIcon size={12} />)}
-                          </span>
-                        ) : undefined
-                      }
-                    />
-                    {hasChildren && isExpanded && childCategories.map((child) => {
-                      const childColor = parentColor;
-                      const childIcon = categoryIcons[child] || parentIcon;
-                      const isChildSelected = isCategorySelected(child);
-                      
-                      return (
-                        <CategoryDropdownItem
-                          key={child}
-                          name={child}
-                          color={childColor}
-                          icon={childIcon}
-                          isSelected={isChildSelected}
-                          onClick={() => toggleCategory(child)}
-                          className="ps-5 pe-3"
-                        />
-                      );
-                    })}
-                  </div>
-                );
-              })
-            )}
-          </div>
+          <CategoryDropdownPanel
+            inputRef={inputRef}
+            categorySearch={categorySearch}
+            setCategorySearch={setCategorySearch}
+            focusInput={focusInput}
+            searchPlaceholder={searchPlaceholder}
+            isSingleSelect={isSingleSelect}
+            areAllSelected={areAllSelected}
+            toggleSelectAll={toggleSelectAll}
+            filteredCategories={filteredCategories}
+            shouldShowCategory={shouldShowCategory}
+            categoryTree={categoryTree}
+            parentCategoryColors={parentCategoryColors}
+            categoryIcons={categoryIcons}
+            isCategorySelected={isCategorySelected}
+            isParentIndeterminate={isParentIndeterminate}
+            toggleCategory={toggleCategory}
+            expandedCategories={expandedCategories}
+            setExpandedCategories={setExpandedCategories}
+            setSelectedCategories={setSelectedCategories}
+            caretDownIcon={CaretDownIcon}
+            caretRightIcon={CaretRightIcon}
+          />
         </div>
       )}
     </div>

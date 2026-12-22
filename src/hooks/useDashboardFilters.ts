@@ -5,7 +5,7 @@ import {
   localStorageService,
   type DashboardDraftOption,
   type DashboardFilters,
-} from '@/mocks/localStorageService';
+} from '@/lib/storage/localStorageService';
 import type { DraftOption } from '@/hooks/useFilterData';
 
 interface UseDashboardFiltersOptions {

@@ -1,75 +1,46 @@
 ﻿import { NextRequest, NextResponse } from 'next/server';
 
-import { verifyRefreshToken } from '@/lib/auth/jwt';
-import { prisma } from '@/lib/db/prisma';
+import { checkCsrf } from '@/lib/auth/csrf';
+import { clearAuthCookies, readRefreshToken, setAuthCookies } from '@/lib/auth/cookies';
+import { toPublicUser } from '@/lib/auth/profile';
+import { rotateRefreshSession } from '@/lib/auth/refreshSession';
 import { successResponse, errorResponse } from '@/lib/api/response';
-import { RefreshTokenSchema } from '@/lib/validation/auth';
 import { logError } from '@/lib/logger';
 
+// The refresh token travels only in the httpOnly `budgetmate_refresh` cookie
+// (path /api/v1/auth). There is no JSON body contract for it anymore.
 export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    const body = await request.json();
-    const validation = RefreshTokenSchema.safeParse(body);
-    
-    if (!validation.success) {
-      return errorResponse(
-        'VALIDATION_ERROR',
-        'Validation failed',
-        400,
-        validation.error.errors
-      );
+    // Shared CSRF gate (also enforced globally in proxy.ts).
+    const csrf = checkCsrf(request);
+    if (csrf) return csrf;
+
+    const rawToken = readRefreshToken(request);
+    if (!rawToken) {
+      const response = errorResponse('INVALID_TOKEN', 'Invalid or expired refresh token', 401);
+      clearAuthCookies(response);
+      return response;
     }
-    
-    const { refresh_token } = validation.data;
-    
-    // Verify refresh token
-    let payload;
-    try {
-      payload = await verifyRefreshToken(refresh_token);
-    } catch {
-      return errorResponse(
-        'INVALID_TOKEN',
-        'Invalid or expired refresh token',
-        401
-      );
+
+    // Rotation is atomic inside the service: the presented session is revoked
+    // and replaced by a successor, or (on replay / race loss) the whole family
+    // of the same user is revoked and that revocation is committed.
+    const result = await rotateRefreshSession(rawToken);
+
+    if (result.status === 'rejected') {
+      const response = errorResponse(result.code, 'Invalid or expired refresh token', 401);
+      // Drop the dead cookies so the browser stops sending them.
+      clearAuthCookies(response);
+      return response;
     }
-    
-    // Check if user still exists and is active
-    const user = await prisma.user.findUnique({
-      where: { 
-        id: payload.user_id,
-        deleted_at: null
-      }
-    });
-    
-    if (!user) {
-      return errorResponse(
-        'USER_NOT_FOUND',
-        'User not found or has been deactivated',
-        401
-      );
-    }
-    
-    // Generate new access token only
-    // Keep the existing refresh token (don't rotate)
-    const tokenPayload = {
-      user_id: user.id,
-      email: user.email,
-      username: user.username
-    };
-    
-    const { generateAccessToken } = await import('@/lib/auth/jwt');
-    const accessToken = await generateAccessToken(tokenPayload);
-    
-    return successResponse(
-      {
-        access_token: accessToken,
-        refresh_token: refresh_token // Return the same refresh token
-      },
-      { message: 'Token refreshed successfully' }
-    );
-    
+
+    const response = successResponse({ user: toPublicUser(result.user) }, { message: 'Token refreshed successfully' });
+    setAuthCookies(response, { accessToken: result.accessToken, refreshToken: result.refreshToken });
+    return response;
+
   } catch (error) {
+    // A failure inside the rotation transaction rolled back, so the previously
+    // issued cookie is still valid and the client may retry. Do not clear it.
     logError('Token refresh error:', error);
     return errorResponse(
       'INTERNAL_ERROR',

@@ -13,176 +13,24 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { Spinner, Form } from 'react-bootstrap';
 import Swal from 'sweetalert2';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { FaMinimize, FaMaximize, FaClockRotateLeft, FaXmark } from 'react-icons/fa6';
 import type { ContextSnapshot } from '@/lib/ai/types';
+import { contextKey, contextLabel } from '@/lib/ai/chatContext';
 import { apiClient } from '@/services/api';
-import { APP_CONFIG } from '@/utils/constants';
-import { tokenCrypto } from '@/utils/crypto';
+import { authFetch } from '@/services/authTransport';
 import { logError } from '@/lib/logger';
+import type { AIConfig, Message, Session } from './ai-chat/types';
+import { renderChatMessages } from './ai-chat/ChatMessages';
+import { renderProviderModelSelector } from './ai-chat/ProviderModelSelector';
+import { renderSessionDropdown } from './ai-chat/SessionDropdown';
+import { renderSessionSidebar } from './ai-chat/SessionSidebar';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-interface Message {
-  id?: string;
-  role: 'user' | 'assistant';
-  content: string;
-  created_at?: string;
-}
-
-interface Session {
-  id: string;
-  title: string | null;
-  context_snapshot: ContextSnapshot;
-  created_at: string;
-  _count?: { messages: number };
-}
 
 interface AIChatPanelProps {
   context: ContextSnapshot;
   onRestoreContext: (snapshot: ContextSnapshot) => void;
 }
-
-interface ProviderOption {
-  id: string;
-  name: string;
-  models: string[];
-}
-
-interface AIConfig {
-  defaultProvider: string;
-  providers: ProviderOption[];
-}
-
-// ─── Suggested questions ─────────────────────────────────────────────────────
-
-const SUGGESTED_QUESTIONS = [
-  'Di mana potensi penghematan terbesar saya?',
-  'Kategori mana yang paling boros bulan ini?',
-  'Bagaimana tren pengeluaran saya dibanding periode sebelumnya?',
-];
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function contextKey(ctx: ContextSnapshot): string {
-  return JSON.stringify({
-    tab: ctx.activeTab,
-    start: ctx.startDate,
-    end: ctx.endDate,
-    cats: [...(ctx.categoryIds ?? [])].sort(),
-    accs: [...(ctx.accountIds ?? [])].sort(),
-    curs: [...(ctx.currencies ?? [])].sort(),
-  });
-}
-
-function contextLabel(ctx: ContextSnapshot): string {
-  const parts = [ctx.periodLabel];
-  if (ctx.categoryIds?.length) parts.push(`${ctx.categoryIds.length} kategori`);
-  if (ctx.accountIds?.length) parts.push(`${ctx.accountIds.length} akun`);
-  return parts.join(' · ');
-}
-
-// ─── Markdown rendering ──────────────────────────────────────────────────────
-
-// Tables come from remark-gfm (not part of CommonMark). They are wrapped in a
-// horizontally scrollable div so a wide table scrolls instead of stretching the
-// chat bubble. Defined at module scope so the map isn't rebuilt on every render.
-const MARKDOWN_COMPONENTS: React.ComponentProps<typeof ReactMarkdown>['components'] = {
-  p: ({ node: _node, ...props }) => <p style={{ margin: '0 0 8px 0' }} {...props} />,
-  ul: ({ node: _node, ...props }) => <ul style={{ margin: '0 0 8px 0', paddingLeft: '20px' }} {...props} />,
-  ol: ({ node: _node, ...props }) => <ol style={{ margin: '0 0 8px 0', paddingLeft: '20px' }} {...props} />,
-  li: ({ node: _node, ...props }) => <li style={{ marginBottom: '4px' }} {...props} />,
-  h3: ({ node: _node, ...props }) => <h3 style={{ fontSize: '14px', margin: '12px 0 8px 0' }} {...props} />,
-  h4: ({ node: _node, ...props }) => <h4 style={{ fontSize: '13px', margin: '10px 0 6px 0' }} {...props} />,
-
-  table: ({ node: _node, ...props }) => (
-    <div style={{ overflowX: 'auto', margin: '0 0 8px 0', maxWidth: '100%' }}>
-      <table
-        style={{
-          borderCollapse: 'collapse',
-          fontSize: '12px',
-          width: 'auto',
-          minWidth: '100%',
-          background: '#fff',
-        }}
-        {...props}
-      />
-    </div>
-  ),
-  thead: ({ node: _node, ...props }) => <thead style={{ background: '#e9ecef' }} {...props} />,
-  th: ({ node: _node, ...props }) => (
-    <th
-      style={{
-        border: '1px solid #dee2e6',
-        padding: '5px 8px',
-        textAlign: 'left',
-        fontWeight: 600,
-        whiteSpace: 'nowrap',
-      }}
-      {...props}
-    />
-  ),
-  td: ({ node: _node, ...props }) => (
-    <td style={{ border: '1px solid #dee2e6', padding: '5px 8px', verticalAlign: 'top' }} {...props} />
-  ),
-
-  code: ({ node: _node, className, ...props }) => {
-    // Fenced blocks arrive with a language- class and are wrapped in <pre>,
-    // which owns the scrolling; inline code needs its own chip styling.
-    const isBlock = /language-/.test(className ?? '');
-    if (isBlock) {
-      return <code className={className} style={{ fontFamily: 'monospace', fontSize: '12px' }} {...props} />;
-    }
-    return (
-      <code
-        style={{
-          background: '#e9ecef',
-          borderRadius: '3px',
-          padding: '1px 4px',
-          fontFamily: 'monospace',
-          fontSize: '12px',
-          wordBreak: 'break-word',
-        }}
-        {...props}
-      />
-    );
-  },
-  pre: ({ node: _node, ...props }) => (
-    <pre
-      style={{
-        background: '#e9ecef',
-        borderRadius: '6px',
-        padding: '8px 10px',
-        margin: '0 0 8px 0',
-        overflowX: 'auto',
-        maxWidth: '100%',
-        fontSize: '12px',
-      }}
-      {...props}
-    />
-  ),
-
-  blockquote: ({ node: _node, ...props }) => (
-    <blockquote
-      style={{
-        borderLeft: '3px solid #ced4da',
-        margin: '0 0 8px 0',
-        padding: '2px 0 2px 10px',
-        color: '#495057',
-      }}
-      {...props}
-    />
-  ),
-  a: ({ node: _node, ...props }) => (
-    <a
-      target="_blank"
-      rel="noopener noreferrer"
-      style={{ color: '#2A5288', textDecoration: 'underline' }}
-      {...props}
-    />
-  ),
-};
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -465,17 +313,12 @@ export default function AIChatPanel({ context, onRestoreContext }: AIChatPanelPr
           );
         }
 
-        const encryptedToken = localStorage.getItem(APP_CONFIG.storageKeys.authToken);
-        let token = '';
-        if (encryptedToken) {
-          token = (await tokenCrypto.decryptToken(encryptedToken)) || '';
-        }
-
-        const res = await fetch(`/api/ai/sessions/${session.id}/messages`, {
+        // Cookies carry the session; a 401 before the stream starts triggers one
+        // shared refresh and a single retry of the same (replayable) JSON body.
+        const res = await authFetch(`/api/ai/sessions/${session.id}/messages`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({
             content: text,
@@ -517,12 +360,12 @@ export default function AIChatPanel({ context, onRestoreContext }: AIChatPanelPr
                     setMessages((prev) => [...prev, { role: 'assistant', content: '' }]);
                   }
                   aiText += data.content;
-                  setMessages((prev) => {
-                    const newMsgs = [...prev];
-                    const lastMsg = newMsgs[newMsgs.length - 1];
-                    if (lastMsg) lastMsg.content = aiText;
-                    return newMsgs;
-                  });
+                  const chunkContent = aiText;
+                  setMessages((prev) =>
+                    prev.map((message, index) =>
+                      index === prev.length - 1 ? { ...message, content: chunkContent } : message
+                    )
+                  );
                 } else if (data.type === 'error') {
                    throw new Error(data.content);
                 }
@@ -640,114 +483,22 @@ export default function AIChatPanel({ context, onRestoreContext }: AIChatPanelPr
         >
           {/* ── Sidebar (Only visible when expanded and not on mobile) ── */}
           {isExpanded && !isMobile && (
-            <div style={{ width: '260px', background: '#f9f9f9', borderRight: '1px solid #e9ecef', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
-              <div style={{ padding: '14px', borderBottom: '1px solid #e9ecef' }}>
-                <button
-                  onClick={() => void handleNewChat()}
-                  style={{ width: '100%', background: '#fff', border: '1px solid #dee2e6', borderRadius: '8px', padding: '8px', color: '#212529', fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', transition: 'background 0.15s' }}
-                  onMouseEnter={(e) => { e.currentTarget.style.background = '#f8f9fa'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = '#fff'; }}
-                >
-                  <span style={{ fontSize: '16px' }}>+</span> Chat baru
-                </button>
-              </div>
-              <div style={{ flex: 1, overflowY: 'auto' }}>
-                <div style={{ padding: isExpanded ? '12px 24px 6px' : '12px 14px 6px', fontSize: '11px', fontWeight: 600, color: '#adb5bd', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Riwayat Percakapan
-                </div>
-                {isLoadingSessions ? (
-                  <div style={{ textAlign: 'center', padding: '20px' }}><Spinner size="sm" /></div>
-                ) : sessions.length === 0 ? (
-                  <p style={{ textAlign: 'center', color: '#6c757d', fontSize: '12px', padding: '20px', margin: 0 }}>Belum ada percakapan</p>
-                ) : (
-                  sessions.map((s) => (
-                    <div
-                      key={s.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        padding: isExpanded ? '12px 24px' : '10px 14px',
-                        background: currentSession?.id === s.id ? '#e8f0fe' : 'transparent',
-                        cursor: 'pointer',
-                        transition: 'background 0.15s',
-                      }}
-                      onMouseEnter={(e) => { if (currentSession?.id !== s.id) e.currentTarget.style.background = '#f1f3f5'; }}
-                      onMouseLeave={(e) => { if (currentSession?.id !== s.id) e.currentTarget.style.background = 'transparent'; }}
-                    >
-                      {renamingId === s.id ? (
-                        <Form
-                          className="d-flex gap-1 w-100"
-                          onSubmit={(e) => { e.preventDefault(); void handleRenameSubmit(s.id); }}
-                        >
-                          <Form.Control
-                            size="sm"
-                            value={renameValue}
-                            onChange={(e) => setRenameValue(e.target.value)}
-                            autoFocus
-                            onBlur={() => { setRenamingId(null); setRenameValue(''); }}
-                            style={{ fontSize: '13px' }}
-                          />
-                          <button type="submit" style={{ background: '#1E3A5F', border: 'none', borderRadius: '4px', color: '#fff', cursor: 'pointer', fontSize: '11px', padding: '2px 8px' }}>✓</button>
-                        </Form>
-                      ) : (
-                        <>
-                          <span
-                            style={{ flexGrow: 1, minWidth: 0, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: currentSession?.id === s.id ? '#1E3A5F' : '#495057', fontWeight: currentSession?.id === s.id ? 500 : 400 }}
-                            onClick={() => void loadSession(s)}
-                          >
-                            {s.title || 'Percakapan baru'}
-                          </span>
-                          <div style={{ position: 'relative', flexShrink: 0 }}>
-                            <button
-                              className="session-menu-btn"
-                              title="Opsi"
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', fontSize: '14px', color: '#adb5bd', flexShrink: 0, opacity: currentSession?.id === s.id || menuOpenId === s.id ? 1 : 0.4 }}
-                              onClick={(e) => { e.stopPropagation(); setMenuOpenId(menuOpenId === s.id ? null : s.id); }}
-                            >
-                              ⋮
-                            </button>
-                            {menuOpenId === s.id && (
-                              <div
-                                className="session-menu-dropdown"
-                                style={{
-                                  position: 'absolute',
-                                  right: 0,
-                                  top: '100%',
-                                  background: '#fff',
-                                  border: '1px solid #dee2e6',
-                                  borderRadius: '8px',
-                                  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-                                  zIndex: 10,
-                                  minWidth: '100px',
-                                  overflow: 'hidden'
-                                }}
-                              >
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); setMenuOpenId(null); setRenamingId(s.id); setRenameValue(s.title ?? ''); }}
-                                  style={{ display: 'block', width: '100%', padding: '8px 12px', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #e9ecef', fontSize: '12px', cursor: 'pointer', color: '#495057' }}
-                                  onMouseEnter={(e) => { e.currentTarget.style.background = '#f8f9fa'; }}
-                                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); void handleDeleteSession(s.id); }}
-                                  style={{ display: 'block', width: '100%', padding: '8px 12px', textAlign: 'left', background: 'none', border: 'none', fontSize: '12px', cursor: 'pointer', color: '#dc3545' }}
-                                  onMouseEnter={(e) => { e.currentTarget.style.background = '#f8f9fa'; }}
-                                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                                >
-                                  Hapus
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            renderSessionSidebar({
+              isExpanded,
+              isLoadingSessions,
+              sessions,
+              currentSession,
+              renamingId,
+              renameValue,
+              menuOpenId,
+              handleNewChat,
+              loadSession,
+              handleDeleteSession,
+              handleRenameSubmit,
+              setRenamingId,
+              setRenameValue,
+              setMenuOpenId,
+            })
           )}
 
           {/* ── Main Chat Column ── */}
@@ -820,106 +571,21 @@ export default function AIChatPanel({ context, onRestoreContext }: AIChatPanelPr
 
           {/* Session list (Only shown in floating mode or on mobile) */}
           {(!isExpanded || isMobile) && showSessionList && (
-            <div style={{ maxHeight: '200px', overflowY: 'auto', background: '#fafafa', borderBottom: '1px solid #e9ecef', flexShrink: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderBottom: '1px solid #e9ecef' }}>
-                <span style={{ fontSize: '11px', fontWeight: 600, color: '#6c757d' }}>Riwayat Percakapan</span>
-                <button
-                  onClick={() => void handleNewChat()}
-                  style={{ background: 'none', border: '1px solid #1E3A5F', borderRadius: '10px', color: '#1E3A5F', cursor: 'pointer', fontSize: '11px', padding: '2px 8px' }}
-                >
-                  + Chat baru
-                </button>
-              </div>
-              {isLoadingSessions ? (
-                <div style={{ textAlign: 'center', padding: '12px' }}><Spinner size="sm" /></div>
-              ) : sessions.length === 0 ? (
-                <p style={{ textAlign: 'center', color: '#6c757d', fontSize: '12px', padding: '12px', margin: 0 }}>Belum ada percakapan</p>
-              ) : (
-                sessions.map((s) => (
-                  <div
-                    key={s.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      padding: '7px 12px',
-                      borderBottom: '1px solid #f0f0f0',
-                      background: currentSession?.id === s.id ? '#e8f0fe' : 'transparent',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {renamingId === s.id ? (
-                      <Form
-                        className="d-flex gap-1 w-100"
-                        onSubmit={(e) => { e.preventDefault(); void handleRenameSubmit(s.id); }}
-                      >
-                        <Form.Control
-                          size="sm"
-                          value={renameValue}
-                          onChange={(e) => setRenameValue(e.target.value)}
-                          autoFocus
-                          onBlur={() => { setRenamingId(null); setRenameValue(''); }}
-                          style={{ fontSize: '12px' }}
-                        />
-                        <button type="submit" style={{ background: '#1E3A5F', border: 'none', borderRadius: '6px', color: '#fff', cursor: 'pointer', fontSize: '11px', padding: '2px 8px' }}>✓</button>
-                      </Form>
-                    ) : (
-                      <>
-                        <span
-                          style={{ flexGrow: 1, minWidth: 0, fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                          onClick={() => void loadSession(s)}
-                        >
-                          {s.title || 'Percakapan baru'}
-                        </span>
-                        <div style={{ position: 'relative', flexShrink: 0 }}>
-                          <button
-                            className="session-menu-btn"
-                            title="Opsi"
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px', fontSize: '14px', color: '#adb5bd', flexShrink: 0 }}
-                            onClick={(e) => { e.stopPropagation(); setMenuOpenId(menuOpenId === s.id ? null : s.id); }}
-                          >
-                            ⋮
-                          </button>
-                          {menuOpenId === s.id && (
-                            <div
-                              className="session-menu-dropdown"
-                              style={{
-                                position: 'absolute',
-                                right: 0,
-                                top: '100%',
-                                background: '#fff',
-                                border: '1px solid #dee2e6',
-                                borderRadius: '8px',
-                                boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-                                zIndex: 10,
-                                minWidth: '100px',
-                                overflow: 'hidden'
-                              }}
-                            >
-                              <button
-                                onClick={(e) => { e.stopPropagation(); setMenuOpenId(null); setRenamingId(s.id); setRenameValue(s.title ?? ''); }}
-                                style={{ display: 'block', width: '100%', padding: '8px 12px', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid #e9ecef', fontSize: '11px', cursor: 'pointer', color: '#495057' }}
-                                onMouseEnter={(e) => { e.currentTarget.style.background = '#f8f9fa'; }}
-                                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); void handleDeleteSession(s.id); }}
-                                style={{ display: 'block', width: '100%', padding: '8px 12px', textAlign: 'left', background: 'none', border: 'none', fontSize: '11px', cursor: 'pointer', color: '#dc3545' }}
-                                onMouseEnter={(e) => { e.currentTarget.style.background = '#f8f9fa'; }}
-                                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                              >
-                                Hapus
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+            renderSessionDropdown({
+              isLoadingSessions,
+              sessions,
+              currentSession,
+              renamingId,
+              renameValue,
+              menuOpenId,
+              handleNewChat,
+              loadSession,
+              handleDeleteSession,
+              handleRenameSubmit,
+              setRenamingId,
+              setRenameValue,
+              setMenuOpenId,
+            })
           )}
 
           {/* Context label */}
@@ -937,79 +603,7 @@ export default function AIChatPanel({ context, onRestoreContext }: AIChatPanelPr
           </div>
 
           {/* Messages area */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: '12px', minHeight: 0 }}>
-            {messages.length === 0 && !isSending && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <p style={{ color: '#6c757d', fontSize: '12px', margin: '0 0 4px' }}>Tanyakan apa saja tentang data ini:</p>
-                {SUGGESTED_QUESTIONS.map((q) => (
-                  <button
-                    key={q}
-                    onClick={() => void handleSend(q)}
-                    style={{
-                      background: '#f8f9fa',
-                      border: '1px solid #dee2e6',
-                      borderRadius: '12px',
-                      color: '#495057',
-                      cursor: 'pointer',
-                      fontSize: '12px',
-                      padding: '7px 12px',
-                      textAlign: 'left',
-                      transition: 'background 0.15s',
-                    }}
-                    onMouseEnter={(e) => { (e.target as HTMLButtonElement).style.background = '#e9ecef'; }}
-                    onMouseLeave={(e) => { (e.target as HTMLButtonElement).style.background = '#f8f9fa'; }}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {messages.map((msg, i) => (
-              <div key={i} style={{ display: 'flex', marginBottom: '10px', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                <div
-                  style={{
-                    maxWidth: '82%',
-                    // Flex items default to min-width:auto, which lets a wide
-                    // table push the bubble past maxWidth instead of scrolling.
-                    minWidth: 0,
-                    padding: '8px 12px',
-                    borderRadius: msg.role === 'user' ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
-                    background: msg.role === 'user'
-                      ? 'linear-gradient(135deg, #1E3A5F, #2A5288)'
-                      : '#f1f3f5',
-                    color: msg.role === 'user' ? '#fff' : '#212529',
-                    fontSize: '13px',
-                    lineHeight: '1.55',
-                    whiteSpace: msg.role === 'user' ? 'pre-wrap' : 'normal',
-                    wordBreak: 'break-word',
-                  }}
-                  className={msg.role === 'user' ? 'ai-chat-user-msg' : 'ai-chat-assistant-msg'}
-                >
-                  {msg.role === 'user' ? (
-                    msg.content
-                  ) : (
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      components={MARKDOWN_COMPONENTS}
-                    >
-                      {msg.content}
-                    </ReactMarkdown>
-                  )}
-                </div>
-              </div>
-            ))}
-
-            {isSending && (
-              <div style={{ display: 'flex', marginBottom: '10px' }}>
-                <div style={{ padding: '8px 14px', borderRadius: '16px 16px 16px 4px', background: '#f1f3f5', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Spinner size="sm" style={{ width: '14px', height: '14px' }} />
-                  <span style={{ color: '#6c757d' }}>{loadingStatus}</span>
-                </div>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
+          {renderChatMessages({ messages, isSending, loadingStatus, handleSend, messagesEndRef })}
 
           {/* Input area */}
           <div style={{ padding: '10px 12px 6px', borderTop: '1px solid #e9ecef', display: 'flex', flexDirection: 'column', gap: '8px', background: '#fff', flexShrink: 0 }}>
@@ -1053,123 +647,18 @@ export default function AIChatPanel({ context, onRestoreContext }: AIChatPanelPr
             </div>
 
             {/* AI Provider & Model Selectors */}
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-              <span style={{ fontSize: '11px', color: '#adb5bd', fontWeight: 600 }}>AI:</span>
-              
-              <div style={{ position: 'relative' }}>
-                <select
-                  value={selectedProvider}
-                  onChange={(e) => {
-                    const pId = e.target.value;
-                    setSelectedProvider(pId);
-                    const p = aiConfig?.providers.find((prov) => prov.id === pId);
-                    if (p) setSelectedModel(p.models[0] ?? '');
-                  }}
-                  style={{
-                    padding: '2px 18px 2px 8px',
-                    borderRadius: '6px',
-                    border: '1px solid transparent',
-                    fontSize: '11px',
-                    background: '#f1f3f5',
-                    color: '#495057',
-                    outline: 'none',
-                    cursor: 'pointer',
-                    transition: 'border 0.2s, background 0.2s',
-                    appearance: 'none',
-                  }}
-                  onFocus={(e) => { e.currentTarget.style.border = '1px solid #dee2e6'; e.currentTarget.style.background = '#fff'; }}
-                  onBlur={(e) => { e.currentTarget.style.border = '1px solid transparent'; e.currentTarget.style.background = '#f1f3f5'; }}
-                >
-                  {(aiConfig?.providers ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-                <div style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', fontSize: '9px', color: '#adb5bd' }}>▼</div>
-              </div>
-
-              <div ref={dropdownRef} style={{ position: 'relative', flexGrow: 1, maxWidth: '180px' }}>
-                <input
-                  type="text"
-                  value={showModelDropdown ? modelSearch : selectedModel}
-                  onChange={(e) => {
-                    setModelSearch(e.target.value);
-                    setShowModelDropdown(true);
-                  }}
-                  onClick={() => {
-                    setModelSearch('');
-                    setShowModelDropdown(true);
-                  }}
-                  placeholder="Cari model..."
-                  style={{
-                    width: '100%',
-                    padding: '2px 18px 2px 8px',
-                    borderRadius: '6px',
-                    border: '1px solid transparent',
-                    fontSize: '11px',
-                    background: '#f1f3f5',
-                    color: '#495057',
-                    outline: 'none',
-                    cursor: 'text',
-                    transition: 'border 0.2s',
-                  }}
-                  onFocus={(e) => { e.currentTarget.style.border = '1px solid #dee2e6'; e.currentTarget.style.background = '#fff'; }}
-                  onBlur={(e) => { e.currentTarget.style.border = '1px solid transparent'; e.currentTarget.style.background = '#f1f3f5'; }}
-                />
-                <div style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', fontSize: '9px', color: '#adb5bd' }}>▼</div>
-
-                {showModelDropdown && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      bottom: '100%',
-                      left: 0,
-                      minWidth: '200px',
-                      marginBottom: '4px',
-                      background: '#fff',
-                      border: '1px solid #dee2e6',
-                      borderRadius: '8px',
-                      boxShadow: '0 -4px 12px rgba(0,0,0,0.1)',
-                      maxHeight: '200px',
-                      overflowY: 'auto',
-                      zIndex: 10,
-                    }}
-                  >
-                    {(aiConfig?.providers.find((p) => p.id === selectedProvider)?.models ?? [])
-                      .filter((m) => m.toLowerCase().includes(modelSearch.toLowerCase()))
-                      .map((m) => (
-                        <div
-                          key={m}
-                          onClick={() => {
-                            setSelectedModel(m);
-                            setShowModelDropdown(false);
-                          }}
-                          style={{
-                            padding: '6px 10px',
-                            fontSize: '11px',
-                            cursor: 'pointer',
-                            background: m === selectedModel ? '#e8f0fe' : 'transparent',
-                            color: m === selectedModel ? '#1E3A5F' : '#212529',
-                            fontWeight: m === selectedModel ? 600 : 400,
-                          }}
-                          onMouseEnter={(e) => {
-                            if (m !== selectedModel) e.currentTarget.style.background = '#f8f9fa';
-                          }}
-                          onMouseLeave={(e) => {
-                            if (m !== selectedModel) e.currentTarget.style.background = 'transparent';
-                          }}
-                        >
-                          {m}
-                        </div>
-                      ))}
-                    {(aiConfig?.providers.find((p) => p.id === selectedProvider)?.models ?? []).filter((m) => m.toLowerCase().includes(modelSearch.toLowerCase())).length === 0 && (
-                      <div style={{ padding: '6px 10px', fontSize: '11px', color: '#6c757d', textAlign: 'center' }}>
-                        Model tidak ditemukan
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
+            {renderProviderModelSelector({
+              aiConfig,
+              selectedProvider,
+              setSelectedProvider,
+              selectedModel,
+              setSelectedModel,
+              modelSearch,
+              setModelSearch,
+              showModelDropdown,
+              setShowModelDropdown,
+              dropdownRef,
+            })}
           </div>
           </div>
           {/* ── End Main Chat Column ── */}

@@ -37,7 +37,7 @@ Create `.env` file in the project root with your database credentials:
 DATABASE_URL="postgresql://USERNAME:PASSWORD@localhost:5432/finance_db"
 JWT_ACCESS_SECRET="your-access-secret-key-here"
 JWT_REFRESH_SECRET="your-refresh-secret-key-here"
-NEXT_PUBLIC_API_URL="http://localhost:3000/api/v1"
+NEXT_PUBLIC_API_URL="/api/v1"
 NEXT_PUBLIC_APP_URL="http://localhost:3000"
 ```
 
@@ -89,7 +89,9 @@ npm run db:studio
 **Option 2: Using curl**
 ```bash
 curl http://localhost:3000/api/v1/auth/register \
+  -H "Origin: http://localhost:3000" \
   -H "Content-Type: application/json" \
+  -c cookies.txt \
   -d '{
     "email": "test@example.com",
     "username": "testuser",
@@ -107,13 +109,17 @@ curl http://localhost:3000/api/v1/auth/register \
       "id": "uuid-here",
       "email": "test@example.com",
       "username": "testuser",
-      "full_name": "Test User"
-    },
-    "access_token": "...",
-    "refresh_token": "..."
+      "full_name": "Test User",
+      "timezone": "UTC",
+      "has_ai_access": false
+    }
   }
 }
 ```
+
+Authentication responses contain only the user profile. Access and refresh tokens are set as host-only `HttpOnly`, `SameSite=Lax` cookies (`Secure` in production); JavaScript must not store tokens. Access lasts 24 hours, refresh lasts 7 days. The refresh cookie is scoped to `/api/v1/auth`.
+
+Mutating API requests require an exact trusted `Origin` configured by `NEXT_PUBLIC_APP_URL`; production fails closed without this setting. Use the same origin for the UI and API. Existing localStorage/Bearer sessions must log in again. Never commit cookie jars: they contain credentials; remove `cookies.txt` when finished.
 
 ### Test Login with Demo Account
 
@@ -130,12 +136,26 @@ curl http://localhost:3000/api/v1/auth/register \
 **Using curl:**
 ```bash
 curl http://localhost:3000/api/v1/auth/login \
+  -H "Origin: http://localhost:3000" \
   -H "Content-Type: application/json" \
+  -c cookies.txt \
   -d '{
     "email_or_username": "demo@example.com",
     "password": "demo123456"
   }'
 ```
+
+Use the cookie jar to verify, rotate, and end the session:
+
+```bash
+curl -b cookies.txt http://localhost:3000/api/v1/auth/me
+curl -X POST -b cookies.txt -c cookies.txt \
+  -H "Origin: http://localhost:3000" http://localhost:3000/api/v1/auth/refresh
+curl -X POST -b cookies.txt -c cookies.txt \
+  -H "Origin: http://localhost:3000" http://localhost:3000/api/v1/auth/logout
+```
+
+Refresh rotates the persisted session; replay revokes its token family. Logout revokes that family and clears both cookies. No refresh token body or Bearer fallback is accepted.
 
 ## What Gets Created on Registration
 

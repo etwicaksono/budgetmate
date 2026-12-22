@@ -27,44 +27,13 @@ import { CardSkeleton } from '@/components/Loading';
 import { useAccountModal } from '@/hooks/useAccountModal';
 import { accountService, type Account } from '@/services/accountService';
 import { useFormattedCurrency } from '@/hooks/useFormattedCurrency';
-import {
-  FaWallet,
-  FaUniversity,
-  FaPiggyBank,
-  FaCreditCard,
-  FaMoneyBillWave,
-  FaChartLine,
-  FaGift,
-  FaShieldAlt,
-  FaHandHoldingUsd,
-  FaHome,
-  FaExclamationTriangle,
-} from 'react-icons/fa';
-import type { IconType } from 'react-icons';
+import { getAccountIconComponent } from '@/utils/iconUtils';
 import { useNetWorth } from '@/hooks/useNetWorth';
 import { NetWorthWidget } from '@/components/dashboard/widgets';
-import { localStorageService } from '@/mocks/localStorageService';
+import { localStorageService } from '@/lib/storage/localStorageService';
 import './Accounts.css';
 import Swal from 'sweetalert2';
 import { logError } from '@/lib/logger';
-
-// Map icon strings to components
-const getIconComponent = (iconName: string): IconType => {
-  const iconMap: Record<string, IconType> = {
-    FaWallet,
-    FaUniversity,
-    FaPiggyBank,
-    FaCreditCard,
-    FaMoneyBillWave,
-    FaChartLine,
-    FaGift,
-    FaShieldAlt,
-    FaHandHoldingUsd,
-    FaHome,
-    FaExclamationTriangle,
-  };
-  return iconMap[iconName] || FaWallet;
-};
 
 // Lighten color for background
 const lightenColor = (color: string, percent = 85): string => {
@@ -102,7 +71,7 @@ const SortableAccountCard: React.FC<SortableAccountCardProps> = ({
     opacity: 1,
   };
 
-  const IconComponent = getIconComponent(account.icon);
+  const IconComponent = getAccountIconComponent(account.icon);
   const backgroundColor = lightenColor(account.color);
 
   return (

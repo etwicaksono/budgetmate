@@ -9,83 +9,39 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import type { Prisma } from '@prisma/client';
-import { SavedFilterContext } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { requireAuth } from '@/lib/auth/middleware';
 import { commonErrors, errorResponse } from '@/lib/api/response';
 import { BackupDataSchema, isVersionCompatible } from '@/lib/validation/backupSchemas';
+import { dedupePairs, resolveImportId } from '@/lib/api/backupImport';
+import { buildRecordCounts, computeChecksum } from '@/lib/api/backupImportChecksum';
 import {
-  dedupePairs,
-  remapSavedFilterReferences,
-  resolveAnalyticFlag,
-  resolveImportId,
-} from '@/lib/api/backupImport';
+  CHUNK_SIZE,
+  calculateProgress,
+  chunkArray,
+  createImportCounters,
+  tallyImportCounters,
+} from '@/lib/api/backupImportProgress';
+import {
+  clearUserData,
+  importAccountsChunk,
+  importCategoriesChunk,
+  importCategoryBudgetsChunk,
+  importDebtLabelsChunk,
+  importDebtsChunk,
+  importLabelsChunk,
+  importSavedFiltersChunk,
+  importTransactionLabelsChunk,
+  importTransactionsChunk,
+  importTransfersChunk,
+} from '@/lib/api/backupImportSteps';
+import type { ImportContext } from '@/lib/api/backupImportSteps';
 import { BackupInputError, readBackupJson, readUploadedBackup } from '@/lib/api/backupUpload';
 import { createId } from '@paralleldrive/cuid2';
-import crypto from 'crypto';
 import { logError } from '@/lib/logger';
 
 // Allow up to 5 minutes for large imports
 export const maxDuration = 300;
-
-// Chunk size for batch processing
-const CHUNK_SIZE = 50;
-
-// Split array into chunks
-function chunkArray<T>(array: T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < array.length; i += size) {
-    chunks.push(array.slice(i, i + size));
-  }
-  return chunks;
-}
-
-// Progress weight ranges per step
-const PROGRESS_RANGES = {
-  cleared: { start: 0, end: 5 },
-  accounts: { start: 5, end: 20 },
-  categories: { start: 20, end: 30 },
-  categoryBudgets: { start: 30, end: 35 },
-  debts: { start: 35, end: 45 },
-  labels: { start: 45, end: 55 },
-  transfers: { start: 55, end: 65 },
-  transactions: { start: 65, end: 88 },
-  transactionLabels: { start: 88, end: 96 },
-  debtLabels: { start: 96, end: 98 },
-  savedFilters: { start: 98, end: 100 },
-} as const;
-
-function calculateProgress(
-  step: keyof typeof PROGRESS_RANGES,
-  currentIndex: number,
-  totalCount: number
-): number {
-  const { start, end } = PROGRESS_RANGES[step];
-  if (totalCount === 0) return end;
-  return Math.min(end, Math.round(start + (currentIndex / totalCount) * (end - start)));
-}
-
-const ENTITY_KEYS = [
-  'accounts',
-  'categories',
-  'categoryBudgets',
-  'debts',
-  'transactions',
-  'transfers',
-  'labels',
-  'transactionLabels',
-  'debtLabels',
-  'savedFilters',
-] as const;
-
-type EntityKey = (typeof ENTITY_KEYS)[number];
-
-interface Counter {
-  created: number;
-  updated: number;
-  skipped: number;
-}
 
 /** Binds the shared resolver to this route's ID factory. */
 const resolveId = (backupId: string, owners: Map<string, string>, userId: string) =>
@@ -144,33 +100,11 @@ export async function POST(request: NextRequest) {
     if (backupData.metadata.checksum) {
       const expectedChecksum = backupData.metadata.checksum;
       const rawDataString = JSON.stringify((body as { data: unknown }).data);
-      const computedChecksum = crypto
-        .createHash('sha256')
-        .update(rawDataString)
-        .digest('hex')
-        .substring(0, 16);
+      const computedChecksum = computeChecksum(rawDataString);
 
       if (computedChecksum !== expectedChecksum) {
         const metadataCounts = backupData.metadata.recordCounts;
-        const recordCounts = {
-          accounts: backupData.data.accounts.length,
-          categories: backupData.data.categories.length,
-          categoryBudgets: backupData.data.categoryBudgets.length,
-          debts: backupData.data.debts.length,
-          transactions: backupData.data.transactions.length,
-          transfers: backupData.data.transfers.length,
-          labels: backupData.data.labels.length,
-          transactionLabels: backupData.data.transactionLabels.length,
-          // Only compare debtLabels when the file actually declares it (1.1.0+),
-          // otherwise Zod's [] default would fake a mismatch on 1.0.x backups.
-          ...(metadataCounts.debtLabels !== undefined
-            ? { debtLabels: backupData.data.debtLabels.length }
-            : {}),
-          // Only compare savedFilters when the file declares it (1.2.0+).
-          ...(metadataCounts.savedFilters !== undefined
-            ? { savedFilters: backupData.data.savedFilters.length }
-            : {}),
-        };
+        const recordCounts = buildRecordCounts(backupData);
 
         logError('[Backup Import] Checksum mismatch:', {
           expected: expectedChecksum,
@@ -231,17 +165,19 @@ export async function POST(request: NextRequest) {
     const transferIdMap = new Map<string, string>();
     const transactionIdMap = new Map<string, string>();
 
-    // Per-entity outcome counters
-    const counters = ENTITY_KEYS.reduce((acc, key) => {
-      acc[key] = { created: 0, updated: 0, skipped: 0 };
-      return acc;
-    }, {} as Record<EntityKey, Counter>);
-
-    const tally = (pick: (counter: Counter) => number): Record<EntityKey, number> =>
-      ENTITY_KEYS.reduce((acc, key) => {
-        acc[key] = pick(counters[key]);
-        return acc;
-      }, {} as Record<EntityKey, number>);
+    // Shared by reference across every import chunk
+    const ctx: ImportContext = {
+      userId,
+      accountIdMap,
+      categoryIdMap,
+      debtIdMap,
+      labelIdMap,
+      transferIdMap,
+      transactionIdMap,
+      counters: createImportCounters(),
+      resolveId,
+    };
+    const { counters } = ctx;
 
     const stream = new ReadableStream({
       async start(controller) {
@@ -257,67 +193,14 @@ export async function POST(request: NextRequest) {
         try {
           // Step 1: Replace mode — delete existing data
           if (mode === 'replace') {
-            await prisma.$transaction(async (tx) => {
-              await tx.transactionLabel.deleteMany({
-                where: { transaction: { user_id: userId } },
-              });
-              await tx.debtLabel.deleteMany({
-                where: { debt: { user_id: userId } },
-              });
-              await tx.transaction.deleteMany({ where: { user_id: userId } });
-              await tx.transfer.deleteMany({ where: { user_id: userId } });
-              await tx.debt.deleteMany({ where: { user_id: userId } });
-              await tx.categoryBudget.deleteMany({
-                where: { category: { user_id: userId } },
-              });
-              await tx.label.deleteMany({ where: { user_id: userId } });
-              await tx.category.deleteMany({ where: { user_id: userId } });
-              await tx.account.deleteMany({ where: { user_id: userId } });
-              await tx.savedFilter.deleteMany({ where: { user_id: userId } });
-            });
+            await prisma.$transaction((tx) => clearUserData(tx, userId));
             sendEvent({ progress: 5, step: 'cleared', message: 'Existing data cleared' });
           }
 
           // Step 2: Import Accounts
           const accountChunks = chunkArray(backupData.data.accounts, CHUNK_SIZE);
           for (const [i, chunk] of accountChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const rows = await tx.account.findMany({
-                where: { id: { in: chunk.map((a) => a.id) } },
-                select: { id: true, user_id: true },
-              });
-              const owners = new Map(rows.map((r) => [r.id, r.user_id] as const));
-
-              for (const account of chunk) {
-                const { update, id } = resolveId(account.id, owners, userId);
-                const fields = {
-                  name: account.name,
-                  account_type: account.account_type,
-                  initial_balance: account.initial_balance,
-                  icon: account.icon,
-                  color: account.color,
-                  is_active: account.is_active,
-                  is_included_in_total: account.is_included_in_total,
-                  order: account.order ?? 0,
-                };
-
-                if (update) {
-                  await tx.account.update({
-                    where: { id },
-                    // Backups only carry live rows, so a locally soft-deleted account
-                    // present in the file is meant to come back.
-                    data: { ...fields, deleted_at: null },
-                  });
-                  counters.accounts.updated++;
-                } else {
-                  await tx.account.create({
-                    data: { id, user_id: userId, ...fields },
-                  });
-                  counters.accounts.created++;
-                }
-                accountIdMap.set(account.id, id);
-              }
-            });
+            await prisma.$transaction((tx) => importAccountsChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress('accounts', (i + 1) * CHUNK_SIZE, backupData.data.accounts.length),
               step: 'accounts',
@@ -331,49 +214,9 @@ export async function POST(request: NextRequest) {
           const childCategories = backupData.data.categories.filter((c) => c.parent_id);
           const totalCategories = backupData.data.categories.length;
 
-          const importCategoryChunk = async (
-            chunk: typeof backupData.data.categories,
-            withParent: boolean
-          ) => {
-            await prisma.$transaction(async (tx) => {
-              const rows = await tx.category.findMany({
-                where: { id: { in: chunk.map((c) => c.id) } },
-                select: { id: true, user_id: true },
-              });
-              const owners = new Map(rows.map((r) => [r.id, r.user_id] as const));
-
-              for (const category of chunk) {
-                const { update, id } = resolveId(category.id, owners, userId);
-                const fields = {
-                  name: category.name,
-                  // Preserve 'both' — the previous income/expense ternary silently
-                  // downgraded it to 'expense' and broke analytic_flag handling.
-                  type: category.type,
-                  nature: category.nature,
-                  analytic_flag: resolveAnalyticFlag(category),
-                  icon: category.icon,
-                  color: category.color ?? null,
-                  is_active: category.is_active,
-                  ...(withParent
-                    ? { parent_id: categoryIdMap.get(category.parent_id!) ?? null }
-                    : {}),
-                };
-
-                if (update) {
-                  await tx.category.update({ where: { id }, data: fields });
-                  counters.categories.updated++;
-                } else {
-                  await tx.category.create({ data: { id, user_id: userId, ...fields } });
-                  counters.categories.created++;
-                }
-                categoryIdMap.set(category.id, id);
-              }
-            });
-          };
-
           const rootChunks = chunkArray(rootCategories, CHUNK_SIZE);
           for (const [i, chunk] of rootChunks.entries()) {
-            await importCategoryChunk(chunk, false);
+            await prisma.$transaction((tx) => importCategoriesChunk(tx, chunk, false, ctx));
             sendEvent({
               progress: calculateProgress('categories', (i + 1) * CHUNK_SIZE, totalCategories),
               step: 'categories',
@@ -384,7 +227,7 @@ export async function POST(request: NextRequest) {
 
           const childChunks = chunkArray(childCategories, CHUNK_SIZE);
           for (const [i, chunk] of childChunks.entries()) {
-            await importCategoryChunk(chunk, true);
+            await prisma.$transaction((tx) => importCategoriesChunk(tx, chunk, true, ctx));
             const done = Math.min(rootCategories.length + (i + 1) * CHUNK_SIZE, totalCategories);
             sendEvent({
               progress: calculateProgress('categories', done, totalCategories),
@@ -400,51 +243,7 @@ export async function POST(request: NextRequest) {
           // import insert a duplicate or trip the unique constraint.
           const categoryBudgetChunks = chunkArray(backupData.data.categoryBudgets, CHUNK_SIZE);
           for (const [i, chunk] of categoryBudgetChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const takenRows = await tx.categoryBudget.findMany({
-                where: { id: { in: chunk.map((cb) => cb.id) } },
-                select: { id: true },
-              });
-              const takenIds = new Set(takenRows.map((r) => r.id));
-
-              for (const cb of chunk) {
-                const newCategoryId = categoryIdMap.get(cb.category_id);
-
-                if (!newCategoryId) {
-                  counters.categoryBudgets.skipped++;
-                  continue;
-                }
-
-                const amounts = {
-                  basic_monthly_amount: cb.basic_monthly_amount,
-                  extend_monthly_amount: cb.extend_monthly_amount,
-                  basic_annual_amount: cb.basic_annual_amount,
-                  extend_annual_amount: cb.extend_annual_amount,
-                };
-
-                const existing = await tx.categoryBudget.findUnique({
-                  where: { category_id: newCategoryId },
-                  select: { id: true },
-                });
-
-                if (existing) {
-                  await tx.categoryBudget.update({
-                    where: { category_id: newCategoryId },
-                    data: amounts,
-                  });
-                  counters.categoryBudgets.updated++;
-                } else {
-                  await tx.categoryBudget.create({
-                    data: {
-                      id: takenIds.has(cb.id) ? createId() : cb.id,
-                      category_id: newCategoryId,
-                      ...amounts,
-                    },
-                  });
-                  counters.categoryBudgets.created++;
-                }
-              }
-            });
+            await prisma.$transaction((tx) => importCategoryBudgetsChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress('categoryBudgets', (i + 1) * CHUNK_SIZE, backupData.data.categoryBudgets.length),
               step: 'categoryBudgets',
@@ -456,41 +255,7 @@ export async function POST(request: NextRequest) {
           // Step 5: Import Debts
           const debtChunks = chunkArray(backupData.data.debts, CHUNK_SIZE);
           for (const [i, chunk] of debtChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const rows = await tx.debt.findMany({
-                where: { id: { in: chunk.map((d) => d.id) } },
-                select: { id: true, user_id: true },
-              });
-              const owners = new Map(rows.map((r) => [r.id, r.user_id] as const));
-
-              for (const debt of chunk) {
-                const newAccountId = accountIdMap.get(debt.account_id);
-
-                if (!newAccountId) {
-                  counters.debts.skipped++;
-                  continue;
-                }
-
-                const { update, id } = resolveId(debt.id, owners, userId);
-                const fields = {
-                  date: new Date(debt.date),
-                  type: debt.type,
-                  account_id: newAccountId,
-                  counterparty: debt.counterparty,
-                  description: debt.description ?? null,
-                  status: debt.status,
-                };
-
-                if (update) {
-                  await tx.debt.update({ where: { id }, data: fields });
-                  counters.debts.updated++;
-                } else {
-                  await tx.debt.create({ data: { id, user_id: userId, ...fields } });
-                  counters.debts.created++;
-                }
-                debtIdMap.set(debt.id, id);
-              }
-            });
+            await prisma.$transaction((tx) => importDebtsChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress('debts', (i + 1) * CHUNK_SIZE, backupData.data.debts.length),
               step: 'debts',
@@ -502,27 +267,7 @@ export async function POST(request: NextRequest) {
           // Step 6: Import Labels
           const labelChunks = chunkArray(backupData.data.labels, CHUNK_SIZE);
           for (const [i, chunk] of labelChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const rows = await tx.label.findMany({
-                where: { id: { in: chunk.map((l) => l.id) } },
-                select: { id: true, user_id: true },
-              });
-              const owners = new Map(rows.map((r) => [r.id, r.user_id] as const));
-
-              for (const label of chunk) {
-                const { update, id } = resolveId(label.id, owners, userId);
-                const fields = { name: label.name, color: label.color };
-
-                if (update) {
-                  await tx.label.update({ where: { id }, data: fields });
-                  counters.labels.updated++;
-                } else {
-                  await tx.label.create({ data: { id, user_id: userId, ...fields } });
-                  counters.labels.created++;
-                }
-                labelIdMap.set(label.id, id);
-              }
-            });
+            await prisma.$transaction((tx) => importLabelsChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress('labels', (i + 1) * CHUNK_SIZE, backupData.data.labels.length),
               step: 'labels',
@@ -534,41 +279,7 @@ export async function POST(request: NextRequest) {
           // Step 7: Import Transfers
           const transferChunks = chunkArray(backupData.data.transfers, CHUNK_SIZE);
           for (const [i, chunk] of transferChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const rows = await tx.transfer.findMany({
-                where: { id: { in: chunk.map((t) => t.id) } },
-                select: { id: true, user_id: true },
-              });
-              const owners = new Map(rows.map((r) => [r.id, r.user_id] as const));
-
-              for (const transfer of chunk) {
-                const newFromAccountId = accountIdMap.get(transfer.from_account);
-                const newToAccountId = accountIdMap.get(transfer.to_account);
-
-                if (!newFromAccountId || !newToAccountId) {
-                  counters.transfers.skipped++;
-                  continue;
-                }
-
-                const { update, id } = resolveId(transfer.id, owners, userId);
-                const fields = {
-                  date: new Date(transfer.date),
-                  from_account: newFromAccountId,
-                  to_account: newToAccountId,
-                  amount: transfer.amount,
-                  description: transfer.description ?? null,
-                };
-
-                if (update) {
-                  await tx.transfer.update({ where: { id }, data: fields });
-                  counters.transfers.updated++;
-                } else {
-                  await tx.transfer.create({ data: { id, user_id: userId, ...fields } });
-                  counters.transfers.created++;
-                }
-                transferIdMap.set(transfer.id, id);
-              }
-            });
+            await prisma.$transaction((tx) => importTransfersChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress('transfers', (i + 1) * CHUNK_SIZE, backupData.data.transfers.length),
               step: 'transfers',
@@ -580,63 +291,7 @@ export async function POST(request: NextRequest) {
           // Step 8: Import Transactions
           const transactionChunks = chunkArray(backupData.data.transactions, CHUNK_SIZE);
           for (const [i, chunk] of transactionChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const rows = await tx.transaction.findMany({
-                where: { id: { in: chunk.map((t) => t.id) } },
-                select: { id: true, user_id: true },
-              });
-              const owners = new Map(rows.map((r) => [r.id, r.user_id] as const));
-
-              for (const transaction of chunk) {
-                const newAccountId = accountIdMap.get(transaction.account_id);
-
-                if (!newAccountId) {
-                  counters.transactions.skipped++;
-                  continue;
-                }
-
-                const newCategoryId = transaction.category_id
-                  ? categoryIdMap.get(transaction.category_id)
-                  : null;
-                const newTransferId = transaction.transfer_id
-                  ? transferIdMap.get(transaction.transfer_id)
-                  : null;
-                const newDebtId = transaction.debt_id
-                  ? debtIdMap.get(transaction.debt_id)
-                  : null;
-
-                const { update, id } = resolveId(transaction.id, owners, userId);
-                const fields = {
-                  account_id: newAccountId,
-                  category_id: newCategoryId ?? null,
-                  type: transaction.type,
-                  amount: transaction.amount,
-                  date: new Date(transaction.date),
-                  description: transaction.description ?? null,
-                  payee: transaction.payee ?? null,
-                  payment_method: transaction.payment_method ?? null,
-                  payment_status: transaction.payment_status ?? null,
-                  transfer_id: newTransferId ?? null,
-                  debt_id: newDebtId ?? null,
-                  is_draft: transaction.is_draft ?? false,
-                };
-
-                if (update) {
-                  await tx.transaction.update({
-                    where: { id },
-                    // Backups only carry live rows, so restore soft-deleted matches.
-                    data: { ...fields, deleted_at: null },
-                  });
-                  counters.transactions.updated++;
-                } else {
-                  await tx.transaction.create({
-                    data: { id, user_id: userId, ...fields },
-                  });
-                  counters.transactions.created++;
-                }
-                transactionIdMap.set(transaction.id, id);
-              }
-            });
+            await prisma.$transaction((tx) => importTransactionsChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress('transactions', (i + 1) * CHUNK_SIZE, backupData.data.transactions.length),
               step: 'transactions',
@@ -659,60 +314,7 @@ export async function POST(request: NextRequest) {
 
           const tlChunks = chunkArray(uniqueTransactionLabels, JUNCTION_CHUNK_SIZE);
           for (const [i, chunk] of tlChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const pending: { id: string; transaction_id: string; label_id: string }[] = [];
-
-              for (const tl of chunk) {
-                const newTransactionId = transactionIdMap.get(tl.transaction_id);
-                const newLabelId = labelIdMap.get(tl.label_id);
-
-                if (!newTransactionId || !newLabelId) {
-                  counters.transactionLabels.skipped++;
-                  continue;
-                }
-                pending.push({ id: tl.id, transaction_id: newTransactionId, label_id: newLabelId });
-              }
-
-              if (pending.length === 0) return;
-
-              const [existingRows, takenRows] = await Promise.all([
-                tx.transactionLabel.findMany({
-                  where: {
-                    transaction_id: { in: pending.map((p) => p.transaction_id) },
-                    label_id: { in: pending.map((p) => p.label_id) },
-                  },
-                  select: { transaction_id: true, label_id: true },
-                }),
-                tx.transactionLabel.findMany({
-                  where: { id: { in: pending.map((p) => p.id) } },
-                  select: { id: true },
-                }),
-              ]);
-              const existingPairs = new Set(
-                existingRows.map((r) => `${r.transaction_id}|${r.label_id}`)
-              );
-              const takenIds = new Set(takenRows.map((r) => r.id));
-
-              const toCreate = pending.filter((p) => {
-                if (existingPairs.has(`${p.transaction_id}|${p.label_id}`)) {
-                  counters.transactionLabels.updated++;
-                  return false;
-                }
-                return true;
-              });
-
-              if (toCreate.length > 0) {
-                const result = await tx.transactionLabel.createMany({
-                  data: toCreate.map((p) => ({
-                    id: takenIds.has(p.id) ? createId() : p.id,
-                    transaction_id: p.transaction_id,
-                    label_id: p.label_id,
-                  })),
-                  skipDuplicates: true,
-                });
-                counters.transactionLabels.created += result.count;
-              }
-            });
+            await prisma.$transaction((tx) => importTransactionLabelsChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress('transactionLabels', (i + 1) * JUNCTION_CHUNK_SIZE, uniqueTransactionLabels.length),
               step: 'transactionLabels',
@@ -731,58 +333,7 @@ export async function POST(request: NextRequest) {
 
           const dlChunks = chunkArray(uniqueDebtLabels, JUNCTION_CHUNK_SIZE);
           for (const [i, chunk] of dlChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const pending: { id: string; debt_id: string; label_id: string }[] = [];
-
-              for (const dl of chunk) {
-                const newDebtId = debtIdMap.get(dl.debt_id);
-                const newLabelId = labelIdMap.get(dl.label_id);
-
-                if (!newDebtId || !newLabelId) {
-                  counters.debtLabels.skipped++;
-                  continue;
-                }
-                pending.push({ id: dl.id, debt_id: newDebtId, label_id: newLabelId });
-              }
-
-              if (pending.length === 0) return;
-
-              const [existingRows, takenRows] = await Promise.all([
-                tx.debtLabel.findMany({
-                  where: {
-                    debt_id: { in: pending.map((p) => p.debt_id) },
-                    label_id: { in: pending.map((p) => p.label_id) },
-                  },
-                  select: { debt_id: true, label_id: true },
-                }),
-                tx.debtLabel.findMany({
-                  where: { id: { in: pending.map((p) => p.id) } },
-                  select: { id: true },
-                }),
-              ]);
-              const existingPairs = new Set(existingRows.map((r) => `${r.debt_id}|${r.label_id}`));
-              const takenIds = new Set(takenRows.map((r) => r.id));
-
-              const toCreate = pending.filter((p) => {
-                if (existingPairs.has(`${p.debt_id}|${p.label_id}`)) {
-                  counters.debtLabels.updated++;
-                  return false;
-                }
-                return true;
-              });
-
-              if (toCreate.length > 0) {
-                const result = await tx.debtLabel.createMany({
-                  data: toCreate.map((p) => ({
-                    id: takenIds.has(p.id) ? createId() : p.id,
-                    debt_id: p.debt_id,
-                    label_id: p.label_id,
-                  })),
-                  skipDuplicates: true,
-                });
-                counters.debtLabels.created += result.count;
-              }
-            });
+            await prisma.$transaction((tx) => importDebtLabelsChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress('debtLabels', (i + 1) * JUNCTION_CHUNK_SIZE, uniqueDebtLabels.length),
               step: 'debtLabels',
@@ -797,73 +348,7 @@ export async function POST(request: NextRequest) {
           // the category/account/label maps instead of being skipped when unresolved.
           const savedFilterChunks = chunkArray(backupData.data.savedFilters, CHUNK_SIZE);
           for (const [i, chunk] of savedFilterChunks.entries()) {
-            await prisma.$transaction(async (tx) => {
-              const rows = await tx.savedFilter.findMany({
-                where: { id: { in: chunk.map((sf) => sf.id) } },
-                select: { id: true, user_id: true },
-              });
-              const owners = new Map(rows.map((r) => [r.id, r.user_id] as const));
-
-              // Rows are unique per (user, name, context), so look up existing
-              // matches for the file's pairs before deciding create vs. update.
-              const pairKeys = [
-                ...new Set(chunk.map((sf) => `${sf.name}\u0000${sf.context}`)),
-              ];
-              const keyedRows = await tx.savedFilter.findMany({
-                where: {
-                  user_id: userId,
-                  OR: pairKeys.map((pairKey) => {
-                    const separator = pairKey.indexOf('\u0000');
-                    return {
-                      name: pairKey.slice(0, separator),
-                      context: pairKey.slice(separator + 1) as SavedFilterContext,
-                    };
-                  }),
-                },
-                select: { id: true, name: true, context: true },
-              });
-              const keyed = new Map(
-                keyedRows.map((r) => [`${r.name}\u0000${r.context}`, r.id])
-              );
-
-              for (const savedFilter of chunk) {
-                const filters = remapSavedFilterReferences(savedFilter.filters, {
-                  categories: categoryIdMap,
-                  accounts: accountIdMap,
-                  labels: labelIdMap,
-                });
-                const data = {
-                  name: savedFilter.name,
-                  context: savedFilter.context,
-                  filters: filters as Prisma.InputJsonValue,
-                  sort_order: savedFilter.sort_order,
-                };
-
-                const pairKey = `${savedFilter.name}\u0000${savedFilter.context}`;
-                const existingByKey = keyed.get(pairKey);
-
-                // Prefer the unique (name, context) match: updating the row the
-                // preset was renamed to avoids colliding with a locally created
-                // filter that now holds that name.
-                if (existingByKey) {
-                  await tx.savedFilter.update({ where: { id: existingByKey }, data });
-                  counters.savedFilters.updated++;
-                  continue;
-                }
-
-                const { update, id } = resolveId(savedFilter.id, owners, userId);
-                if (update) {
-                  // Same row re-imported — restore its name/filters in place.
-                  await tx.savedFilter.update({ where: { id }, data });
-                  counters.savedFilters.updated++;
-                } else {
-                  await tx.savedFilter.create({
-                    data: { id, user_id: userId, ...data },
-                  });
-                  counters.savedFilters.created++;
-                }
-              }
-            });
+            await prisma.$transaction((tx) => importSavedFiltersChunk(tx, chunk, ctx));
             sendEvent({
               progress: calculateProgress(
                 'savedFilters',
@@ -883,9 +368,9 @@ export async function POST(request: NextRequest) {
           sendEvent({
             progress: 100,
             done: true,
-            result: tally((c) => c.created + c.updated),
-            updated: tally((c) => c.updated),
-            skipped: tally((c) => c.skipped),
+            result: tallyImportCounters(counters, (c) => c.created + c.updated),
+            updated: tallyImportCounters(counters, (c) => c.updated),
+            skipped: tallyImportCounters(counters, (c) => c.skipped),
             ...(mode === 'replace' && !isOwner
               ? { warning: 'Restored data from a different account' }
               : {}),

@@ -42,12 +42,8 @@ export const RegisterSchema = z.object({
 
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 
-// Refresh token schema
-export const RefreshTokenSchema = z.object({
-  refresh_token: z.string().min(1, 'Refresh token required')
-});
-
-export type RefreshTokenInput = z.infer<typeof RefreshTokenSchema>;
+// Note: there is no refresh-token request schema anymore. The refresh token is
+// an httpOnly cookie (budgetmate_refresh) and is never sent in a JSON body.
 
 // Forgot password schema
 export const ForgotPasswordSchema = z.object({
@@ -82,8 +78,8 @@ export async function validateAuthInput<T>(
     return { success: true, data: validated };
   } catch (error) {
     if (error instanceof z.ZodError) {
-      return { 
-        success: false, 
+      return {
+        success: false,
         errors: error.errors.map(e => ({
           field: e.path.join('.'),
           message: e.message

@@ -7,11 +7,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth/middleware';
+import { requireAIAuth } from '@/lib/auth/middleware';
 import { getAvailableModels } from '@/lib/ai/factory';
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const auth = await requireAuth(request);
+  const auth = await requireAIAuth(request);
   if ('error' in auth) return auth.error;
 
   const defaultProvider = (process.env['AI_PROVIDER'] ?? 'gemini') as string;

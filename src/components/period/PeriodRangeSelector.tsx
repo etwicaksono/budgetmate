@@ -1,26 +1,29 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Dropdown, Button, ButtonGroup } from 'react-bootstrap';
-import { FaCalendarAlt, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
-import type { IconBaseProps, IconType } from 'react-icons';
+import { FaCalendarAlt } from 'react-icons/fa';
 import {
-  MONTH_NAMES,
-  WEEKDAY_LABELS,
   toISODate,
   parseISODate,
-  getWeekRange,
-  getTodayRange,
-  getRollingDaysRange,
-  getRollingMonthsRange,
-  formatMonthLabel,
   formatWeekLabel,
   formatCustomRangeLabel,
-  getPresetRange,
 } from './periodRangeUtils';
 import {
   PeriodNavigationContext,
   type PeriodRange,
   type ActivePeriodMeta,
 } from './periodNavigationContext';
+import {
+  buildCustomCalendarCells,
+  buildWeekCalendarCells,
+  getWeekEndDate,
+  isValidWeekRange,
+  normalizeToWeekStart,
+  shiftYearMonth,
+} from './periodRangeCalendar';
+import type { CalendarCell } from './periodRangeCalendar';
+import { buildQuickButtons } from './periodRangeQuickPresets';
+import type { QuickButton } from './periodRangeQuickPresets';
+import { renderIcon, renderCustomRangeView, renderMonthsRangeView, renderWeeksRangeView, renderYearsRangeView } from './periodRangeSelectorViews';
 
 export {
   MONTH_NAMES,
@@ -39,81 +42,7 @@ export {
   getPresetRange,
 } from './periodRangeUtils';
 
-export interface AccountMetadataEntry {
-  color: string;
-  icon: string | null;
-}
-
-export type AccountMetadata = Record<string, AccountMetadataEntry>;
-
-export function buildAccountMetadata(stored: Record<string, unknown> = {}): AccountMetadata {
-  const accounts = ['All', 'Checking Account-2', 'Savings Account', 'Credit Card', 'Cash'] as const;
-  const defaultAccountMetadata: Record<
-    (typeof accounts)[number],
-    { color: string; icon: string | null }
-  > = {
-    'Checking Account-2': { color: '#0d6efd', icon: 'FaUniversity' },
-    'Savings Account': { color: '#198754', icon: 'FaPiggyBank' },
-    'Credit Card': { color: '#dc3545', icon: 'FaCreditCard' },
-    Cash: { color: '#fd7e14', icon: 'FaMoneyBillWave' },
-    All: { color: '#6c757d', icon: null },
-  };
-
-  const metadata: AccountMetadata = {};
-  accounts.forEach((account) => {
-    const rawEntry = stored[account];
-    const storedEntry =
-      rawEntry && typeof rawEntry === 'object'
-        ? (rawEntry as Partial<AccountMetadataEntry>)
-        : {};
-    const defaults = defaultAccountMetadata[account];
-    metadata[account] = {
-      color: storedEntry.color ?? defaults.color,
-      icon: storedEntry.icon ?? defaults.icon,
-    };
-  });
-
-  return metadata;
-}
-
-const normalizeToWeekStart = (input: Date | string): Date => {
-  const base = input instanceof Date ? new Date(input) : new Date(input);
-  const offset = (base.getDay() + 6) % 7;
-  base.setHours(0, 0, 0, 0);
-  base.setDate(base.getDate() - offset);
-  return base;
-};
-
-const getWeekEndDate = (startDate: Date): Date => {
-  const endDate = new Date(startDate);
-  endDate.setDate(endDate.getDate() + 6);
-  return endDate;
-};
-
 type ViewMode = 'custom' | 'weeks' | 'months' | 'years';
-
-type IconRenderable = IconType | React.ComponentType<IconBaseProps>;
-
-interface QuickButtonResult {
-  range: PeriodRange;
-  label: string;
-  meta?: ActivePeriodMeta;
-}
-
-interface QuickButton {
-  label: string;
-  presetKey?: string;
-  result: () => QuickButtonResult;
-}
-
-interface CalendarCell {
-  iso: string;
-  day: number;
-  isCurrentMonth: boolean;
-  isStart: boolean;
-  isEnd: boolean;
-  inRange: boolean;
-}
 
 export interface PeriodRangeSelectorProps {
   label?: string;
@@ -126,11 +55,6 @@ export interface PeriodRangeSelectorProps {
   onApplyCustom?: (range: PeriodRange) => void;
   onQuickSelect?: (range: PeriodRange, label: string, meta?: ActivePeriodMeta) => void;
 }
-
-const renderIcon = (
-  IconComponent: IconRenderable,
-  props: IconBaseProps = {}
-): React.ReactNode => React.createElement(IconComponent as React.ComponentType<IconBaseProps>, props);
 
 const VIEW_TABS: Array<{ key: ViewMode; label: string }> = [
   { key: 'custom', label: 'Custom' },
@@ -204,76 +128,14 @@ const PeriodRangeSelector: React.FC<PeriodRangeSelectorProps> = ({
 
   useEffect(() => {
     if (resolvedActivePeriod.type === 'month' && typeof resolvedActivePeriod.month === 'number') {
-      setVisibleYear(resolvedActivePeriod.year ?? visibleYear);
+      setVisibleYear((previous) => resolvedActivePeriod.year ?? previous);
       setVisibleMonth(resolvedActivePeriod.month);
     } else if (resolvedActivePeriod.type === 'year' && resolvedActivePeriod.year) {
       setVisibleYear(resolvedActivePeriod.year);
     }
-  }, [resolvedActivePeriod, visibleYear]);
+  }, [resolvedActivePeriod]);
 
-  const quickButtons = useMemo<QuickButton[]>(
-    () => [
-      {
-        label: 'This week',
-        result: () => ({ range: getWeekRange(), label: 'This week', meta: { type: 'week' } }),
-      },
-      {
-        label: 'This month',
-        presetKey: 'thisMonth',
-        result: () => getPresetRange('thisMonth'),
-      },
-      {
-        label: 'This year',
-        presetKey: 'thisYear',
-        result: () => getPresetRange('thisYear'),
-      },
-      {
-        label: 'Today',
-        result: () => ({ range: getTodayRange(), label: 'Today', meta: { type: 'custom' } }),
-      },
-      {
-        label: '7 days',
-        result: () => ({
-          range: getRollingDaysRange(7),
-          label: 'Last 7 days',
-          meta: { type: 'custom' },
-        }),
-      },
-      {
-        label: '30 days',
-        result: () => ({
-          range: getRollingDaysRange(30),
-          label: 'Last 30 days',
-          meta: { type: 'custom' },
-        }),
-      },
-      {
-        label: '90 days',
-        result: () => ({
-          range: getRollingDaysRange(90),
-          label: 'Last 90 days',
-          meta: { type: 'custom' },
-        }),
-      },
-      {
-        label: '12 months',
-        result: () => ({
-          range: getRollingMonthsRange(12),
-          label: 'Last 12 months',
-          meta: { type: 'custom' },
-        }),
-      },
-      {
-        label: 'All',
-        result: () => ({
-          range: { start: '', end: '' },
-          label: 'All time',
-          meta: { type: 'custom' },
-        }),
-      },
-    ],
-    []
-  );
+  const quickButtons = useMemo<QuickButton[]>(() => buildQuickButtons(), []);
 
   const applyQuickRange = useCallback(
     (range: PeriodRange, appliedLabel: string, meta: ActivePeriodMeta = { type: 'custom' }) => {
@@ -335,40 +197,16 @@ const PeriodRangeSelector: React.FC<PeriodRangeSelectorProps> = ({
     [resolvedCustomRange, resolvedOnApplyCustom, resolvedOnCustomChange]
   );
 
-  const calendarCells = useMemo<CalendarCell[]>(() => {
-    const firstOfMonth = new Date(visibleYear, visibleMonth, 1);
-    const startOffset = (firstOfMonth.getDay() + 6) % 7;
-    const calendarStart = new Date(visibleYear, visibleMonth, 1 - startOffset);
-    const cells: CalendarCell[] = [];
-    const startTime = resolvedCustomRange.start
-      ? (parseISODate(resolvedCustomRange.start) ?? new Date(resolvedCustomRange.start)).getTime()
-      : null;
-    const endTime = resolvedCustomRange.end
-      ? (parseISODate(resolvedCustomRange.end) ?? new Date(resolvedCustomRange.end)).getTime()
-      : null;
-    for (let index = 0; index < 42; index += 1) {
-      const current = new Date(calendarStart);
-      current.setDate(calendarStart.getDate() + index);
-      const iso = toISODate(current);
-      const currentTime = current.getTime();
-      const isStart = !!startTime && currentTime === startTime;
-      const isEnd = !!endTime && currentTime === endTime;
-      const inRange =
-        !!startTime &&
-        !!endTime &&
-        currentTime > Math.min(startTime, endTime) &&
-        currentTime < Math.max(startTime, endTime);
-      cells.push({
-        iso,
-        day: current.getDate(),
-        isCurrentMonth: current.getMonth() === visibleMonth,
-        isStart,
-        isEnd,
-        inRange,
-      });
-    }
-    return cells;
-  }, [resolvedCustomRange.end, resolvedCustomRange.start, visibleMonth, visibleYear]);
+  const calendarCells = useMemo<CalendarCell[]>(
+    () =>
+      buildCustomCalendarCells({
+        visibleYear,
+        visibleMonth,
+        rangeStart: resolvedCustomRange.start,
+        rangeEnd: resolvedCustomRange.end,
+      }),
+    [resolvedCustomRange.end, resolvedCustomRange.start, visibleMonth, visibleYear]
+  );
 
   const renderDayButton = useCallback(
     (cell: CalendarCell) => {
@@ -405,66 +243,22 @@ const PeriodRangeSelector: React.FC<PeriodRangeSelectorProps> = ({
   );
 
   // Check if current selection is a valid week (Mon-Sun, exactly 7 days)
-  const isValidWeekSelection = useMemo(() => {
-    if (!resolvedCustomRange.start || !resolvedCustomRange.end) return false;
-    
-    const startDate = parseISODate(resolvedCustomRange.start) ?? new Date(resolvedCustomRange.start);
-    const endDate = parseISODate(resolvedCustomRange.end) ?? new Date(resolvedCustomRange.end);
-    
-    // Check if start is Monday (day 1 in JS after adjustment)
-    const startDay = startDate.getDay();
-    const isStartMonday = startDay === 1;
-    
-    // Check if end is Sunday (day 0 in JS)
-    const endDay = endDate.getDay();
-    const isEndSunday = endDay === 0;
-    
-    // Check if exactly 6 days apart (Mon to Sun = 6 days difference)
-    const daysDiff = Math.round((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
-    const isSevenDays = daysDiff === 6;
-    
-    return isStartMonday && isEndSunday && isSevenDays;
-  }, [resolvedCustomRange.start, resolvedCustomRange.end]);
+  const isValidWeekSelection = useMemo(
+    () => isValidWeekRange(resolvedCustomRange.start, resolvedCustomRange.end),
+    [resolvedCustomRange.start, resolvedCustomRange.end]
+  );
 
   // Week calendar cells for the weeks picker view
-  const weekCalendarCells = useMemo<CalendarCell[]>(() => {
-    const { year, month } = visibleWeekMonth;
-    const firstOfMonth = new Date(year, month, 1);
-    const startOffset = (firstOfMonth.getDay() + 6) % 7;
-    const calendarStart = new Date(year, month, 1 - startOffset);
-    const cells: CalendarCell[] = [];
-    
-    // Only use selection if it's a valid week
-    const selectedStartTime = isValidWeekSelection && resolvedCustomRange.start
-      ? (parseISODate(resolvedCustomRange.start) ?? new Date(resolvedCustomRange.start)).getTime()
-      : null;
-    const selectedEndTime = isValidWeekSelection && resolvedCustomRange.end
-      ? (parseISODate(resolvedCustomRange.end) ?? new Date(resolvedCustomRange.end)).getTime()
-      : null;
-    
-    for (let index = 0; index < 42; index += 1) {
-      const current = new Date(calendarStart);
-      current.setDate(calendarStart.getDate() + index);
-      const iso = toISODate(current);
-      const currentTime = current.getTime();
-      const isStart = !!selectedStartTime && currentTime === selectedStartTime;
-      const isEnd = !!selectedEndTime && currentTime === selectedEndTime;
-      const inRange =
-        !!selectedStartTime &&
-        !!selectedEndTime &&
-        currentTime >= selectedStartTime &&
-        currentTime <= selectedEndTime;
-      cells.push({
-        iso,
-        day: current.getDate(),
-        isCurrentMonth: current.getMonth() === month,
-        isStart,
-        isEnd,
-        inRange,
-      });
-    }
-    return cells;
-  }, [isValidWeekSelection, resolvedCustomRange.end, resolvedCustomRange.start, visibleWeekMonth]);
+  const weekCalendarCells = useMemo<CalendarCell[]>(
+    () =>
+      buildWeekCalendarCells({
+        visibleWeekMonth,
+        rangeStart: resolvedCustomRange.start,
+        rangeEnd: resolvedCustomRange.end,
+        isValidWeekSelection,
+      }),
+    [isValidWeekSelection, resolvedCustomRange.end, resolvedCustomRange.start, visibleWeekMonth]
+  );
 
   const handleWeekDayClick = useCallback(
     (iso: string) => {
@@ -550,19 +344,7 @@ const PeriodRangeSelector: React.FC<PeriodRangeSelectorProps> = ({
   );
 
   const shiftWeekMonth = useCallback((direction: number) => {
-    setVisibleWeekMonth((previous) => {
-      let year = previous.year;
-      let month = previous.month + direction;
-      while (month < 0) {
-        month += 12;
-        year -= 1;
-      }
-      while (month > 11) {
-        month -= 12;
-        year += 1;
-      }
-      return { year, month };
-    });
+    setVisibleWeekMonth((previous) => shiftYearMonth(previous, direction));
     setActiveView('weeks');
   }, []);
 
@@ -620,203 +402,50 @@ const PeriodRangeSelector: React.FC<PeriodRangeSelectorProps> = ({
           ))}
         </ButtonGroup>
 
-        {activeView === 'custom' && (
-          <>
-            <div className="d-flex justify-content-between align-items-center mb-2">
-              <Button
-                variant="link"
-                className="text-secondary p-0"
-                onClick={() => {
-                  handleCalendarShift(-1);
-                }}
-              >
-                {renderIcon(FaChevronLeft)}
-              </Button>
-              <span className="fw-semibold">{formatMonthLabel(visibleYear, visibleMonth)}</span>
-              <Button
-                variant="link"
-                className="text-secondary p-0"
-                onClick={() => {
-                  handleCalendarShift(1);
-                }}
-              >
-                {renderIcon(FaChevronRight)}
-              </Button>
-            </div>
+        {activeView === 'custom' &&
+          renderCustomRangeView({
+            visibleYear,
+            visibleMonth,
+            calendarCells,
+            quickButtons,
+            renderDayButton,
+            onShiftMonth: handleCalendarShift,
+            onQuickButtonClick: handleQuickButtonClick,
+          })}
 
-            <div className="calendar mb-3">
-              <div className="d-grid mb-2" style={{ gridTemplateColumns: 'repeat(7, 1fr)' }}>
-                {WEEKDAY_LABELS.map((weekday) => (
-                  <div key={weekday} className="text-center text-muted small">
-                    {weekday}
-                  </div>
-                ))}
-              </div>
-              <div className="d-grid" style={{ gridTemplateColumns: 'repeat(7, 1fr)', gap: '0.25rem' }}>
-                {calendarCells.map((cell) => renderDayButton(cell))}
-              </div>
-            </div>
+        {activeView === 'weeks' &&
+          renderWeeksRangeView({
+            visibleWeekMonth,
+            weekCalendarCells,
+            renderWeekDayButton,
+            onShiftWeekMonth: shiftWeekMonth,
+            onHoverEnd: () => {
+              setHoveredWeekStart(null);
+            },
+          })}
 
-            <div className="d-flex flex-wrap gap-2">
-              {quickButtons.map((button) => (
-                <Button
-                  key={button.label}
-                  size="sm"
-                  variant="outline-secondary"
-                  onClick={() => {
-                    handleQuickButtonClick(button);
-                  }}
-                >
-                  {button.label}
-                </Button>
-              ))}
-            </div>
-          </>
-        )}
+        {activeView === 'months' &&
+          renderMonthsRangeView({
+            visibleYear,
+            activePeriod: resolvedActivePeriod,
+            onShiftYear: (offset) => {
+              setVisibleYear((year) => year + offset);
+            },
+            onMonthClick: handleMonthClick,
+          })}
 
-        {activeView === 'weeks' && (
-          <>
-            <div className="d-flex align-items-center justify-content-between mb-2">
-              <Button
-                variant="link"
-                className="text-secondary p-0"
-                onClick={() => {
-                  shiftWeekMonth(-1);
-                }}
-              >
-                {renderIcon(FaChevronLeft)}
-              </Button>
-              <span className="fw-semibold">
-                {formatMonthLabel(visibleWeekMonth.year, visibleWeekMonth.month)}
-              </span>
-              <Button
-                variant="link"
-                className="text-secondary p-0"
-                onClick={() => {
-                  shiftWeekMonth(1);
-                }}
-              >
-                {renderIcon(FaChevronRight)}
-              </Button>
-            </div>
-            <div className="week-calendar">
-              <div className="d-grid mb-2" style={{ gridTemplateColumns: 'repeat(7, 1fr)' }}>
-                {WEEKDAY_LABELS.map((weekday) => (
-                  <div key={weekday} className="text-center text-muted small">
-                    {weekday}
-                  </div>
-                ))}
-              </div>
-              <div
-                className="d-grid"
-                style={{ gridTemplateColumns: 'repeat(7, 1fr)', gap: '0.25rem 0' }}
-                onMouseLeave={() => setHoveredWeekStart(null)}
-              >
-                {weekCalendarCells.map((cell, index) => renderWeekDayButton(cell, index))}
-              </div>
-            </div>
-          </>
-        )}
-
-        {activeView === 'months' && (
-          <>
-            <div className="d-flex align-items-center justify-content-between mb-2">
-              <Button
-                variant="link"
-                className="text-secondary p-0"
-                onClick={() => {
-                  setVisibleYear((year) => year - 1);
-                }}
-              >
-                {renderIcon(FaChevronLeft)}
-              </Button>
-              <span className="fw-semibold">{visibleYear}</span>
-              <Button
-                variant="link"
-                className="text-secondary p-0"
-                onClick={() => {
-                  setVisibleYear((year) => year + 1);
-                }}
-              >
-                {renderIcon(FaChevronRight)}
-              </Button>
-            </div>
-            <div
-              className="d-grid"
-              style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.25rem' }}
-            >
-              {MONTH_NAMES.map((monthName, index) => {
-                const isSelected =
-                  resolvedActivePeriod.type === 'month' &&
-                  resolvedActivePeriod.year === visibleYear &&
-                  resolvedActivePeriod.month === index;
-                return (
-                  <Button
-                    key={monthName}
-                    variant={isSelected ? 'success' : 'outline-secondary'}
-                    onClick={() => {
-                      handleMonthClick(index);
-                    }}
-                    style={{ padding: '0.75rem 0.5rem' }}
-                  >
-                    {monthName}
-                  </Button>
-                );
-              })}
-            </div>
-          </>
-        )}
-
-        {activeView === 'years' && (
-          <>
-            <div className="d-flex align-items-center justify-content-between mb-2">
-              <Button
-                variant="link"
-                className="text-secondary p-0"
-                onClick={() => {
-                  setVisibleYear((year) => year - 12);
-                  setYearRangeStart((start) => start - 12);
-                  setYearRangeEnd((end) => end - 12);
-                }}
-              >
-                {renderIcon(FaChevronLeft)}
-              </Button>
-              <span className="fw-semibold">{`${yearRangeStart.toString()} - ${yearRangeEnd.toString()}`}</span>
-              <Button
-                variant="link"
-                className="text-secondary p-0"
-                onClick={() => {
-                  setVisibleYear((year) => year + 12);
-                  setYearRangeStart((start) => start + 12);
-                  setYearRangeEnd((end) => end + 12);
-                }}
-              >
-                {renderIcon(FaChevronRight)}
-              </Button>
-            </div>
-            <div
-              className="d-grid"
-              style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.25rem' }}
-            >
-              {Array.from({ length: 12 }, (_, index) => yearRangeStart + index).map((year) => {
-                const isSelected =
-                  resolvedActivePeriod.type === 'year' && resolvedActivePeriod.year === year;
-                return (
-                  <Button
-                    key={year}
-                    variant={isSelected ? 'success' : 'outline-secondary'}
-                    onClick={() => {
-                      handleYearClick(year);
-                    }}
-                    style={{ padding: '0.75rem 0.5rem' }}
-                  >
-                    {year}
-                  </Button>
-                );
-              })}
-            </div>
-          </>
-        )}
+        {activeView === 'years' &&
+          renderYearsRangeView({
+            yearRangeStart,
+            yearRangeEnd,
+            activePeriod: resolvedActivePeriod,
+            onShiftYears: (offset) => {
+              setVisibleYear((year) => year + offset);
+              setYearRangeStart((start) => start + offset);
+              setYearRangeEnd((end) => end + offset);
+            },
+            onYearClick: handleYearClick,
+          })}
       </Dropdown.Menu>
     </Dropdown>
   );

@@ -1,8 +1,8 @@
 export const APP_CONFIG = {
+  // Note: auth tokens are httpOnly cookies and are never stored here. The
+  // legacy `finance-app-auth-token` / `-refresh-token` / `-user-data` keys are
+  // only purged by src/services/authTransport.ts.
   storageKeys: {
-    authToken: 'finance-app-auth-token',
-    refreshToken: 'finance-app-refresh-token',
-    userData: 'finance-app-user-data',
     quickTransactions: 'finance-app-quick-transactions',
     preferences: 'finance-app-preferences'
   },

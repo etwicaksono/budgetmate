@@ -4,7 +4,6 @@ import { ZodError } from 'zod';
 import { useAuth } from '@/context/AuthContext';
 import { authService } from '@/services/authService';
 import { LoginSchema, type LoginInput } from '@/lib/validation/auth';
-import { APP_CONFIG } from '@/utils/constants';
 import { logError } from '@/lib/logger';
 
 // Types for field-level errors
@@ -228,23 +227,13 @@ export const useLogin = (redirectTo: string = '/'): UseLoginReturn => {
       // Call API
       const response = await authService.login(validationResult.data);
 
-      // Validate response
-      if (!response.data.access_token || response.data.access_token.trim().length === 0) {
-        throw new Error('No access token received from server');
+      // Tokens are httpOnly cookies now; only the profile is returned.
+      if (!response.data?.user?.id) {
+        throw new Error('No user received from server');
       }
 
-      // Store user data in localStorage
-      localStorage.setItem(
-        APP_CONFIG.storageKeys.userData,
-        JSON.stringify(response.data.user)
-      );
-
       // Update auth context
-      await login({
-        access_token: response.data.access_token,
-        refresh_token: response.data.refresh_token,
-        user: response.data.user
-      });
+      await login({ user: response.data.user });
 
       // Redirect to dashboard
       router.replace(redirectTo);

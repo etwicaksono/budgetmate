@@ -27,7 +27,7 @@ function request(query = '?mode=merge', body?: string) {
 }
 
 function signIn(userId: string) {
-  auth.mockResolvedValue({ user: { user_id: userId, username: 'test', email: 'test@example.com' } });
+  auth.mockResolvedValue({ user: { user_id: userId, username: 'test', email: 'test@example.com', full_name: null, timezone: 'UTC', has_ai_access: false } });
 }
 
 function pathnameFor(owner: string, id: string) {

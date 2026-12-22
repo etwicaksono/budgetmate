@@ -3,8 +3,7 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { Badge, Form, Button, Spinner } from 'react-bootstrap';
 import { FaWallet, FaTimes, FaBookmark, FaTrash, FaCheck, FaPlus } from 'react-icons/fa';
-import * as FaIcons from 'react-icons/fa';
-import type { IconType } from 'react-icons';
+import { getLegacyFaIconComponent as getIconComponent } from '@/utils/iconUtils';
 import type { Account } from '@/services/accountService';
 import type { useSavedFilters } from '@/hooks/useSavedFilters';
 
@@ -18,13 +17,6 @@ interface BudgetAccountFilterProps {
   onChangeAccounts: (names: string[]) => void;
   savedFiltersData: SavedFiltersData;
   className?: string;
-}
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function getIconComponent(iconKey: string): IconType {
-  const ic = (FaIcons as Record<string, IconType>)[iconKey];
-  return ic || FaWallet;
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -294,7 +286,7 @@ export function BudgetAccountFilter({
 
                   {accounts.map((account) => {
                     const checked = selectedAccounts.includes(account.name);
-                    const IconComp = getIconComponent(account.icon || 'FaWallet');
+                    const IconComp = getIconComponent(account.icon || 'FaWallet', FaWallet);
                     return (
                       <div
                         key={account.id}

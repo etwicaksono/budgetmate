@@ -3,7 +3,7 @@ import { categoryService, type Category } from '@/services/categoryService';
 import { accountService, type Account } from '@/services/accountService';
 import { labelService, type Label } from '@/services/labelService';
 import type { IconType } from 'react-icons';
-import * as FaIcons from 'react-icons/fa';
+import { resolveLegacyFaIconComponent } from '@/utils/iconUtils';
 import { logError } from '@/lib/logger';
 
 export interface TransactionDataHookResult {
@@ -19,12 +19,6 @@ export interface TransactionDataHookResult {
   error: string | null;
   refresh: () => Promise<void>;
 }
-
-const resolveIconComponent = (iconName?: string | null): IconType | undefined => {
-  if (!iconName) return undefined;
-  const iconsLibrary = FaIcons as unknown as Record<string, IconType>;
-  return iconsLibrary[iconName];
-};
 
 const buildCategoryTree = (categories: Category[]): Record<string, string[]> => {
   const tree: Record<string, string[]> = {};
@@ -97,7 +91,7 @@ export function useTransactionData(): TransactionDataHookResult {
   const categoryIcons = useMemo(() => {
     const icons: Record<string, IconType> = {};
     categories.forEach((cat) => {
-      const icon = resolveIconComponent(cat.icon);
+      const icon = resolveLegacyFaIconComponent(cat.icon);
       if (icon) {
         icons[cat.name] = icon;
       }
@@ -116,7 +110,7 @@ export function useTransactionData(): TransactionDataHookResult {
   const accountIcons = useMemo(() => {
     const icons: Record<string, IconType> = {};
     accounts.forEach((acc) => {
-      const icon = resolveIconComponent(acc.icon);
+      const icon = resolveLegacyFaIconComponent(acc.icon);
       if (icon) {
         icons[acc.name] = icon;
       }

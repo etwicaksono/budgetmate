@@ -122,7 +122,7 @@ function AnalyticsContent(): React.ReactElement {
     return {
       activeTab,
       ...(dateRange.start ? { startDate: new Date(dateRange.start + 'T00:00:00').toISOString() } : {}),
-      ...(dateRange.end ? { endDate: new Date(dateRange.end + 'T23:59:59').toISOString() } : {}),
+      ...(dateRange.end ? { endDate: new Date(dateRange.end + 'T23:59:59.999').toISOString() } : {}),
       categoryIds: selectedCategoryIds,
       accountIds: selectedAccountIds,
       currencies: ['IDR'],
@@ -176,7 +176,7 @@ function AnalyticsContent(): React.ReactElement {
     switch (activeTab) {
       case 'income-expense': {
         const startDate = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-        const endDate = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
+        const endDate = dateRange.end ? new Date(dateRange.end + 'T23:59:59.999').toISOString() : undefined;
         return (
           <IncomesExpensesReport
             {...(startDate && { startDate })}
@@ -202,7 +202,7 @@ function AnalyticsContent(): React.ReactElement {
       }
       case 'balance-trend': {
         const balanceStartDate = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-        const balanceEndDate = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
+        const balanceEndDate = dateRange.end ? new Date(dateRange.end + 'T23:59:59.999').toISOString() : undefined;
         return (
           <BalanceTrendReport
             {...(balanceStartDate && { startDate: balanceStartDate })}
@@ -222,7 +222,7 @@ function AnalyticsContent(): React.ReactElement {
       }
       case 'cash-flow': {
         const cashFlowStartDate = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-        const cashFlowEndDate = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
+        const cashFlowEndDate = dateRange.end ? new Date(dateRange.end + 'T23:59:59.999').toISOString() : undefined;
         return (
           <CashFlowReport
             {...(cashFlowStartDate && { startDate: cashFlowStartDate })}
@@ -242,7 +242,7 @@ function AnalyticsContent(): React.ReactElement {
       }
       case 'advanced-charts': {
         const advancedStartDate = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-        const advancedEndDate = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
+        const advancedEndDate = dateRange.end ? new Date(dateRange.end + 'T23:59:59.999').toISOString() : undefined;
         return (
           <AdvancedChartsReport
             {...(advancedStartDate && { startDate: advancedStartDate })}

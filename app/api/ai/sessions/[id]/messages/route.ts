@@ -15,7 +15,7 @@
 import { NextRequest } from 'next/server';
 
 import { prisma } from '@/lib/db/prisma';
-import { requireAuth } from '@/lib/auth/middleware';
+import { requireAIAuth } from '@/lib/auth/middleware';
 import { errorResponse } from '@/lib/api/response';
 import { handlePrismaError } from '@/lib/api/prisma-errors';
 import { createLLMProvider } from '@/lib/ai/factory';
@@ -32,7 +32,7 @@ interface RouteParams {
 const MAX_TOOL_ITERATIONS = 5; // guard against infinite loops
 
 export async function POST(request: NextRequest, { params }: RouteParams): Promise<Response> {
-  const auth = await requireAuth(request);
+  const auth = await requireAIAuth(request);
   if ('error' in auth) return auth.error;
 
   const { id: sessionId } = await params;

@@ -1,13 +1,11 @@
 import React from 'react';
 import * as FaIcons from 'react-icons/fa';
 import type { IconType } from 'react-icons';
+import { getLegacyFaIconComponent } from '@/utils/iconUtils';
 import { Row } from './types';
 import { RenderEditCellProps } from 'react-data-grid';
 
-export const getIconComponent = (iconKey: string): IconType => {
-  const IconComponent = (FaIcons as Record<string, IconType>)[iconKey];
-  return IconComponent || FaIcons.FaGift;
-};
+export const getIconComponent = (iconKey: string): IconType => getLegacyFaIconComponent(iconKey);
 
 interface NameFormatterProps {
   row: Row;

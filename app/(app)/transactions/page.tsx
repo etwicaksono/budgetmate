@@ -7,8 +7,9 @@ import Swal from 'sweetalert2';
 import { transactionService, type Transaction, type TransactionFilters, type BulkUpdateTransactionsRequest } from '@/services/transactionService';
 import { FaFilter } from 'react-icons/fa';
 import { useFilterData } from '@/hooks/useFilterData';
+import { useFormattedCurrency } from '@/hooks/useFormattedCurrency';
 import { useSavedFilters } from '@/hooks/useSavedFilters';
-import { RecordsHeader, RecordsList, RecordsSkeleton, type GroupedTransactions, type TransactionRecord } from '@/components/Records';
+import { RecordsHeader, RecordsList, RecordsSkeleton, type GroupedTransactions } from '@/components/Records';
 
 
 import PeriodNavigation, {
@@ -16,7 +17,9 @@ import PeriodNavigation, {
   usePeriodNavigation,
 } from '@/components/period/PeriodNavigation';
 import PeriodRangeSelector from '@/components/period/PeriodRangeSelector';
-import { isTransferTransaction } from '@/utils/transferUtils';
+import { buildTransactionListFilters, buildTransactionBulkFilters } from '@/lib/transactions/transactionQueryFilters';
+import { applyTransactionEdit, collectDeletedTransactionIds } from '@/lib/transactions/transactionOptimisticUpdate';
+import { groupTransactions } from '@/lib/transactions/groupTransactions';
 
 import { TransactionFilterSidebar } from './_components/TransactionFilterSidebar';
 import { BulkEditModal, type BulkEditValues } from './_components/BulkEditModal';
@@ -32,6 +35,7 @@ function TransactionsContent() {
 
   // Filter state from hook
   const filterData = useFilterData();
+  const { formatCurrency } = useFormattedCurrency();
   const {
     searchTerm,
     debouncedSearchTerm,
@@ -151,109 +155,25 @@ function TransactionsContent() {
       if (pageNum === 1) setLoading(true);
       else setIsLoadingMore(true);
 
-      // Convert date-only format to ISO datetime for API
-      const startDateTime = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-      const endDateTime = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
-
-      const filters: Record<string, string | number> = {};
-      if (startDateTime) filters['start_date'] = startDateTime;
-      if (endDateTime) filters['end_date'] = endDateTime;
-
-      // Fix 1: use debouncedSearchTerm so we only query once typing has settled
-      if (debouncedSearchTerm) {
-        filters['search'] = debouncedSearchTerm;
-      }
-
-      // Add category filter (use category IDs from selected category names)
-      if (selectedCategories.length > 0 && categories.length > 0) {
-        const categoryIds = categories
-          .filter(cat => selectedCategories.includes(cat.name))
-          .map(cat => cat.id);
-        if (categoryIds.length > 0) {
-          filters['category_ids'] = categoryIds.join(',');
-        }
-      }
-
-      // Add account filter (use account IDs from selected account names)
-      if (selectedAccounts.length > 0 && apiAccounts.length > 0) {
-        const accountIds = apiAccounts
-          .filter(acc => selectedAccounts.includes(acc.name))
-          .map(acc => acc.id);
-        if (accountIds.length > 0) {
-          filters['account_ids'] = accountIds.join(',');
-        }
-      }
-
-      // Add label filter (use label IDs directly)
-      if (selectedLabelIds.length > 0) {
-        filters['label_ids'] = selectedLabelIds.join(',');
-      }
-
-      // Add excluded label filter
-      if (excludedLabelIds.length > 0) {
-        filters['exclude_label_ids'] = excludedLabelIds.join(',');
-      }
-
-      // Add amount range filter
-      if (minAmount > 0) {
-        filters['min_amount'] = minAmount;
-      }
-      if (maxAmount < Infinity) {
-        filters['max_amount'] = maxAmount;
-      }
-
-      // Add transfer option filter
-      if (transferOption) {
-        filters['transfer_option'] = transferOption;
-      }
-
-      // Add debt option filter
-      if (debtOption) {
-        filters['debt_option'] = debtOption;
-      }
-
-      // Add draft option filter
-      if (draftOption) {
-        filters['draft_option'] = draftOption;
-      }
-      // Add record type filter — an explicit type wins over the transfer/debt
-      // toggles server-side, so only send it when narrowed beyond "all"
-      if (recordTypeOption && recordTypeOption !== 'all') {
-        filters['type'] = recordTypeOption;
-      }
-
-      // Add sort option - convert frontend format to API format
-      if (sortOption) {
-        switch (sortOption) {
-          case 'timeDesc':
-            filters['sort_by'] = 'date';
-            filters['sort_order'] = 'desc';
-            break;
-          case 'timeAsc':
-            filters['sort_by'] = 'date';
-            filters['sort_order'] = 'asc';
-            break;
-          case 'amountDesc':
-            filters['sort_by'] = 'amount';
-            filters['sort_order'] = 'desc';
-            break;
-          case 'amountAsc':
-            filters['sort_by'] = 'amount';
-            filters['sort_order'] = 'asc';
-            break;
-          case 'absAmountDesc':
-            filters['sort_by'] = 'abs_amount';
-            filters['sort_order'] = 'desc';
-            break;
-          case 'absAmountAsc':
-            filters['sort_by'] = 'abs_amount';
-            filters['sort_order'] = 'asc';
-            break;
-        }
-      }
-
-      // Add pagination
-      filters['page'] = pageNum;
+      const filters = buildTransactionListFilters({
+        dateRangeStart: dateRange.start,
+        dateRangeEnd: dateRange.end,
+        debouncedSearchTerm,
+        selectedCategories,
+        selectedAccounts,
+        selectedLabelIds,
+        excludedLabelIds,
+        minAmount,
+        maxAmount,
+        sortOption,
+        transferOption,
+        debtOption,
+        draftOption,
+        recordTypeOption,
+        categories,
+        apiAccounts,
+        pageNum,
+      });
 
       const result = await transactionService.fetchTransactions(filters);
 
@@ -316,128 +236,13 @@ function TransactionsContent() {
         // and a generic type (income/expense/transfer), so re-apply the correct
         // sign and keep the original directional type for transfers/debts.
         const data = detail.data;
-        setTransactions(prev => {
-          const editedRow = prev.find(t => t.id === data.id);
-
-          // A transfer is stored as two rows sharing one transfer_id:
-          // - transfer_out (source): negative amount
-          // - transfer_in (destination): positive amount
-          // Editing one leg must update both legs so their amounts stay in sync.
-          const isTransferEdit =
-            !!editedRow &&
-            (editedRow.type === 'transfer_out' || editedRow.type === 'transfer_in') &&
-            !!editedRow.transfer_id;
-
-          if (isTransferEdit) {
-            const newAbsAmount =
-              typeof data.amount === 'number'
-                ? Math.abs(data.amount)
-                : Math.abs(parseFloat(String(data.amount ?? 0)));
-
-            // A transfer edit may reassign both accounts. The source leg
-            // (transfer_out) uses from_account_id, the destination leg
-            // (transfer_in) uses to_account_id. Resolve the nested `account`
-            // relation so displayed names/icons update optimistically.
-            const resolveAccount = (accountId?: string) => {
-              if (!accountId) return undefined;
-              const acc = apiAccounts.find(a => a.id === accountId);
-              return acc
-                ? { id: acc.id, name: acc.name, icon: acc.icon, color: acc.color }
-                : undefined;
-            };
-
-            return prev.map(t => {
-              if (t.transfer_id !== editedRow.transfer_id) return t;
-
-              const signedAmount = t.type === 'transfer_out' ? -newAbsAmount : newAbsAmount;
-              const nextAccountId =
-                t.type === 'transfer_out' ? data.account_id : data.to_account_id;
-              const nextAccount = resolveAccount(nextAccountId);
-
-              return {
-                ...t,
-                ...(Number.isNaN(newAbsAmount) ? {} : { amount: signedAmount }),
-                ...(data.date !== undefined && { date: data.date }),
-                ...(data.description !== undefined && { description: data.description }),
-                ...(nextAccountId !== undefined && { account_id: nextAccountId }),
-                ...(nextAccount && { account: nextAccount }),
-              };
-            });
-          }
-
-          // Regular income/expense (type may change via modal) or debt rows.
-          return prev.map(t => {
-            if (t.id !== data.id) return t;
-
-            const merged = { ...t, ...data };
-
-            // The payload carries only account_id, but rows render the nested
-            // `account` relation (name/icon). Refresh it so the displayed
-            // account matches the persisted change.
-            if (data.account_id !== undefined && data.account_id !== t.account_id) {
-              const nextAccount = apiAccounts.find(acc => acc.id === data.account_id);
-              if (nextAccount) {
-                merged.account = {
-                  id: nextAccount.id,
-                  name: nextAccount.name,
-                  icon: nextAccount.icon,
-                  color: nextAccount.color,
-                };
-              }
-            }
-
-            // Likewise, the payload carries only category_id, but rows render
-            // the nested `category` relation (name/icon/color). Refresh it.
-            if (data.category_id !== undefined && data.category_id !== t.category_id) {
-              const nextCategory = categories.find(cat => cat.id === data.category_id);
-              if (nextCategory) {
-                merged.category = {
-                  id: nextCategory.id,
-                  name: nextCategory.name,
-                  icon: nextCategory.icon,
-                  color: nextCategory.color ?? '#6c757d',
-                  type: String(nextCategory.type),
-                };
-              }
-            }
-
-            // The modal sends label_ids, but rows render the `labels` relation
-            // (name/color badges). Resolve the IDs so badges update optimistically
-            // instead of keeping the pre-edit set until the next fetch.
-            if (Array.isArray(data.label_ids)) {
-              merged.labels = (data.label_ids as string[])
-                .map(labelId => labels.find(label => label.id === labelId))
-                .filter((label): label is NonNullable<typeof label> => !!label)
-                .map(label => ({ id: label.id, name: label.name, color: label.color }));
-            }
-
-            if (typeof merged.amount === 'number') {
-              const absAmount = Math.abs(merged.amount);
-              // Debt rows keep their original directional type; only regular
-              // income/expense rows may switch type from the modal.
-              const isDirectionalOriginal =
-                t.type === 'debt_in' || t.type === 'debt_out';
-              const effectiveType = isDirectionalOriginal ? t.type : (data.type ?? t.type);
-              const shouldBeNegative =
-                effectiveType === 'expense' || effectiveType === 'debt_out';
-
-              merged.amount = shouldBeNegative ? -absAmount : absAmount;
-              merged.type = effectiveType;
-            }
-
-            return merged;
-          });
-        });
+        setTransactions(prev => applyTransactionEdit(prev, data, { apiAccounts, categories, labels }));
       } else if (detail.action === 'add' && detail.data) {
         // Optimistic add (prepend to top)
         setTransactions(prev => [detail.data, ...prev]);
         setTotalRecords(prev => prev + 1);
       } else if (detail.action === 'delete' && detail.data && detail.data.id) {
-        // Collect all IDs to delete (transfer pairs are deleted together)
-        const idsToDelete = new Set([detail.data.id]);
-        if (detail.data.pairedId) {
-          idsToDelete.add(detail.data.pairedId);
-        }
+        const idsToDelete = collectDeletedTransactionIds(detail.data);
 
         // Optimistic delete
         setTransactions(prev => prev.filter(t => !idsToDelete.has(t.id)));
@@ -480,109 +285,24 @@ function TransactionsContent() {
   const isSortByAmount = sortOption === 'amountAsc' || sortOption === 'amountDesc' || sortOption === 'absAmountAsc' || sortOption === 'absAmountDesc';
 
   const groupedTransactions = useMemo<GroupedTransactions>(() => {
-    const grouped: GroupedTransactions = {};
-
-    transactions.forEach((transaction) => {
-      const date = new Date(transaction.date);
-      const dateKey = date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      });
-
-      const time = date.toLocaleTimeString('en-US', {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true,
-      });
-
-      // Check if this is a transfer transaction
-      const isTransfer = isTransferTransaction(transaction);
-
-      // Get category color and name
-      let categoryColor = '#6c757d';
-      let categoryName = 'Uncategorized';
-      let categoryIcon = transaction.category?.icon;
-
-      if (isTransfer) {
-        // Display as Transfer for transfer transactions
-        categoryName = 'Transfer';
-        categoryIcon = 'FaExchangeAlt'; // Transfer icon
-        categoryColor = '#17a2b8'; // Teal/cyan color for transfers
-      } else {
-        categoryName = transaction.category?.name || 'Uncategorized';
-
-        // First try parent colors
-        categoryColor = parentCategoryColors[categoryName] || '#6c757d';
-
-        // If not found, might be child category - find parent
-        if (categoryColor === '#6c757d') {
-          for (const [parent, children] of Object.entries(categoryTree)) {
-            if (children.includes(categoryName)) {
-              categoryColor = parentCategoryColors[parent] || '#6c757d';
-              break;
-            }
-          }
-        }
-      }
-
-      // Override for Debt transactions
-      if (transaction.type === 'debt_in' || transaction.type === 'debt_out') {
-        categoryName = transaction.category?.name || 'Debt';
-        categoryIcon = 'FaHandshake';
-        categoryColor = transaction.type === 'debt_in' ? '#059669' : '#dc3545';
-      }
-
-      const record = {
-        id: transaction.id,
-        date: dateKey,
-        time,
-        categoryName,
-        categoryIcon,
-        categoryIconColor: categoryColor,
-        accountName: transaction.account?.name || 'Unknown',
-        description: transaction.description || 'No description',
-        payer: transaction.payee,
-        // Use amount as-is from database (already has correct signs):
-        // - expenses: negative
-        // - income: positive
-        // - transfer_out: negative
-        // - transfer_in: positive
-        amount: transaction.amount,
-        type: isTransfer ? 'TRANSFER' : (
-          transaction.type === 'debt_in' ? 'DEBT_IN' :
-            transaction.type === 'debt_out' ? 'DEBT_OUT' :
-              transaction.type === 'income' ? 'INCOME' : 'EXPENSE'
-        ),
-        is_draft: transaction.is_draft,
-        debt_id: transaction.debt_id,
-        labels: transaction.labels || [],
-      } as TransactionRecord;
-
-      // When sorting by amount, use a single flat group to preserve API sort order
-      const groupKey = isSortByAmount ? '_flat' : dateKey;
-      if (!grouped[groupKey]) {
-        grouped[groupKey] = [];
-      }
-      grouped[groupKey].push(record);
-    });
-
-    return grouped;
+    return groupTransactions({ transactions, parentCategoryColors, categoryTree, isSortByAmount });
   }, [transactions, parentCategoryColors, categoryTree, isSortByAmount]);
 
   // Selection handlers
   const handleSelectRecord = useCallback((recordId: string) => {
+    if (selectedTransactionIds.has(recordId)) {
+      setIsGlobalSelectAll(false);
+    }
     setSelectedTransactionIds((prev) => {
       const newSet = new Set(prev);
       if (newSet.has(recordId)) {
         newSet.delete(recordId);
-        setIsGlobalSelectAll(false); // Clear global selection when individuals are disabled
       } else {
         newSet.add(recordId);
       }
       return newSet;
     });
-  }, []);
+  }, [selectedTransactionIds]);
 
   const handleSelectAll = useCallback(() => {
     if (selectedTransactionIds.size === transactions.length) {
@@ -598,27 +318,21 @@ function TransactionsContent() {
 
   /** Current filter set, shared by every "all matching" bulk operation. */
   const buildCurrentFilters = useCallback((): TransactionFilters => {
-    const startDateTime = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-    const endDateTime = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
-
-    return {
-      ...(startDateTime && { start_date: startDateTime }),
-      ...(endDateTime && { end_date: endDateTime }),
-      ...(searchTerm && { search: searchTerm }),
-      ...(selectedCategories.length > 0 && categories.length > 0 && {
-        category_ids: categories.filter(cat => selectedCategories.includes(cat.name)).map(cat => cat.id).join(',')
-      }),
-      ...(selectedAccounts.length > 0 && apiAccounts.length > 0 && {
-        account_ids: apiAccounts.filter(acc => selectedAccounts.includes(acc.name)).map(acc => acc.id).join(',')
-      }),
-      ...(selectedLabelIds.length > 0 && { label_ids: selectedLabelIds.join(',') }),
-      ...(excludedLabelIds.length > 0 && { exclude_label_ids: excludedLabelIds.join(',') }),
-      ...(minAmount > 0 && { min_amount: minAmount }),
-      ...(maxAmount < Infinity && { max_amount: maxAmount }),
-      ...(transferOption && { transfer_option: transferOption }),
-      ...(debtOption && { debt_option: debtOption }),
-      ...(draftOption && { draft_option: draftOption })
-    };
+    return buildTransactionBulkFilters({
+      dateRange,
+      searchTerm,
+      selectedCategories,
+      selectedAccounts,
+      selectedLabelIds,
+      excludedLabelIds,
+      minAmount,
+      maxAmount,
+      transferOption,
+      debtOption,
+      draftOption,
+      categories,
+      apiAccounts,
+    });
   }, [
     dateRange,
     searchTerm,
@@ -770,9 +484,9 @@ function TransactionsContent() {
 
 
   const formatNetTotal = useCallback((net: number) => {
-    const formatted = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Math.abs(net));
+    const formatted = formatCurrency(Math.abs(net));
     return `${net > 0 ? '+' : net < 0 ? '-' : ''}${formatted}`;
-  }, []);
+  }, [formatCurrency]);
 
   const allSelected = selectedTransactionIds.size > 0 && selectedTransactionIds.size === transactions.length;
 

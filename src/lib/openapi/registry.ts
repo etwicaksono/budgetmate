@@ -8,12 +8,18 @@ extendZodWithOpenApi(z);
 
 export const registry = new OpenAPIRegistry();
 
-// Register the Bearer security scheme
-registry.registerComponent('securitySchemes', 'bearerAuth', {
-  type: 'http',
-  scheme: 'bearer',
-  bearerFormat: 'JWT',
-  description: 'Enter your Bearer token to authorize API requests.',
+// Browser authentication uses server-issued HttpOnly cookies, not Bearer tokens.
+registry.registerComponent('securitySchemes', 'cookieAuth', {
+  type: 'apiKey',
+  in: 'cookie',
+  name: 'budgetmate_access',
+  description: 'HttpOnly access cookie set by login or refresh. Mutating requests require a trusted Origin.',
+});
+registry.registerComponent('securitySchemes', 'refreshCookieAuth', {
+  type: 'apiKey',
+  in: 'cookie',
+  name: 'budgetmate_refresh',
+  description: 'HttpOnly refresh cookie scoped to /api/v1/auth; rotated on refresh and revoked on logout.',
 });
 
 export function generateOpenApiDocument(): ReturnType<OpenApiGeneratorV3['generateDocument']> {
@@ -31,6 +37,6 @@ export function generateOpenApiDocument(): ReturnType<OpenApiGeneratorV3['genera
         description: 'Current Environment'
       }
     ],
-    security: [{ bearerAuth: [] }],
+    security: [{ cookieAuth: [] }],
   });
 }

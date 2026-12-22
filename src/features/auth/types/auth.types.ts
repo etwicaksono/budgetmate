@@ -7,17 +7,22 @@ export interface User {
   id: string;
   email: string;
   username: string;
-  full_name?: string;
+  full_name?: string | null;
   timezone: string;
+  has_ai_access?: boolean;
 }
 
-export interface AuthTokens {
-  access_token: string;
-  refresh_token: string;
-}
-
+// Tokens are never exposed to JavaScript: they live in httpOnly cookies
+// (`budgetmate_access`, `budgetmate_refresh`). A successful login or
+// registration only returns the user profile.
 export interface LoginResponse {
-  access_token: string;
-  refresh_token: string;
   user: User;
+}
+
+export interface AuthResponse {
+  success: boolean;
+  data: {
+    user: User;
+  };
+  message?: string;
 }

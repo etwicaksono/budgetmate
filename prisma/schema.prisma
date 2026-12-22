@@ -95,6 +95,30 @@ model User {
   labels        Label[]
   savedFilters  SavedFilter[]
   aiSessions    AiChatSession[]
+  refreshSessions RefreshSession[]
+}
+
+// ==================== REFRESH SESSION MODEL ====================
+// Server-side record of each issued refresh token. Only the SHA-256 hash of
+// the token is stored; the raw token lives solely in an httpOnly cookie.
+// Tokens rotate on every refresh: a session row is revoked and replaced by
+// its successor (linked by replaced_by_jti) inside the same family_id.
+model RefreshSession {
+  id              String    @id @default(cuid())
+  user_id         String
+  family_id       String
+  jti             String    @unique
+  token_hash      String    @unique @db.VarChar(64)
+  expires_at      DateTime  @db.Timestamptz
+  revoked_at      DateTime? @db.Timestamptz
+  replaced_by_jti String?
+  created_at      DateTime  @default(now()) @db.Timestamptz
+
+  // Relations
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, family_id, revoked_at])
+  @@index([expires_at])
 }
 
 // ==================== ACCOUNT MODEL ====================

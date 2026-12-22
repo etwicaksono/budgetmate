@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { prisma } from '@/lib/db/prisma';
-import { requireAuth } from '@/lib/auth/middleware';
+import { requireAIAuth } from '@/lib/auth/middleware';
 import { successResponse, errorResponse } from '@/lib/api/response';
 import { handlePrismaError } from '@/lib/api/prisma-errors';
 import type { ContextSnapshot } from '@/lib/ai/types';
@@ -14,7 +14,7 @@ import { logError } from '@/lib/logger';
 
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const auth = await requireAuth(request);
+  const auth = await requireAIAuth(request);
   if ('error' in auth) return auth.error;
 
   try {
@@ -43,7 +43,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const auth = await requireAuth(request);
+  const auth = await requireAIAuth(request);
   if ('error' in auth) return auth.error;
 
   let body: { context_snapshot: ContextSnapshot };

@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { prisma } from '@/lib/db/prisma';
-import { requireAuth } from '@/lib/auth/middleware';
+import { requireAIAuth } from '@/lib/auth/middleware';
 import { successResponse, errorResponse } from '@/lib/api/response';
 import { handlePrismaError } from '@/lib/api/prisma-errors';
 import { logError } from '@/lib/logger';
@@ -17,7 +17,7 @@ interface RouteParams {
 }
 
 export async function GET(request: NextRequest, { params }: RouteParams): Promise<NextResponse> {
-  const auth = await requireAuth(request);
+  const auth = await requireAIAuth(request);
   if ('error' in auth) return auth.error;
 
   const { id } = await params;
@@ -46,7 +46,7 @@ export async function GET(request: NextRequest, { params }: RouteParams): Promis
 }
 
 export async function PATCH(request: NextRequest, { params }: RouteParams): Promise<NextResponse> {
-  const auth = await requireAuth(request);
+  const auth = await requireAIAuth(request);
   if ('error' in auth) return auth.error;
 
   const { id } = await params;
@@ -85,7 +85,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams): Prom
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteParams): Promise<NextResponse> {
-  const auth = await requireAuth(request);
+  const auth = await requireAIAuth(request);
   if ('error' in auth) return auth.error;
 
   const { id } = await params;

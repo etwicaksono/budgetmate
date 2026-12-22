@@ -2,8 +2,8 @@
 
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Row, Col, Dropdown, Form, Alert } from 'react-bootstrap';
-import { FaWallet, FaUniversity, FaPiggyBank, FaPencilAlt, FaFilter } from 'react-icons/fa';
+import { Row, Dropdown, Form, Alert } from 'react-bootstrap';
+import { FaFilter } from 'react-icons/fa';
 import { RiListSettingsLine } from 'react-icons/ri';
 import {
   DndContext,
@@ -22,9 +22,7 @@ import {
   rectSortingStrategy,
 } from '@dnd-kit/sortable';
 import { SortableWidgetCard, WidgetCard, type WidgetConfig } from '@/components/dashboard/WidgetCard';
-import { AccountCard, AddAccountCard } from '@/components/dashboard/AccountCard';
 import {
-  TransactionsList,
   type BarChartData,
   type TrendChartData,
   type Transaction,
@@ -35,14 +33,13 @@ import PeriodNavigation, {
 } from '@/components/period/PeriodNavigation';
 import { useFormattedCurrency } from '@/hooks/useFormattedCurrency';
 import PeriodRangeSelector from '@/components/period/PeriodRangeSelector';
-import { WidgetSkeleton, CardSkeleton } from '@/components/Loading';
 import AccountModal from '@/components/accounts/AccountModal';
 import { useAccountModal } from '@/hooks/useAccountModal';
 import { accountService, type Account } from '@/services/accountService';
 import { analyticsService, type ExpenseByCategory } from '@/services/analyticsService';
 import { budgetService, type BudgetStatus } from '@/services/budgetService';
 import { transactionService, type Transaction as ApiTransaction } from '@/services/transactionService';
-import { localStorageService } from '@/mocks/localStorageService';
+import { localStorageService } from '@/lib/storage/localStorageService';
 import { useFilterData } from '@/hooks/useFilterData';
 import { useSavedFilters } from '@/hooks/useSavedFilters';
 import { useDashboardFilters } from '@/hooks/useDashboardFilters';
@@ -51,31 +48,14 @@ import './Dashboard.css';
 
 // Widget order and visibility now managed by localStorageService
 
-// Map icon string to React icon component
-const getIconComponent = (iconName: string): React.ComponentType<{ size?: number }> => {
-  switch (iconName) {
-    case 'FaWallet':
-      return FaWallet;
-    case 'FaUniversity':
-      return FaUniversity;
-    case 'FaPiggyBank':
-      return FaPiggyBank;
-    default:
-      return FaWallet;
-  }
-};
-
 import { useTransactionActions } from '@/hooks/useTransactionActions';
 import { useNetWorth } from '@/hooks/useNetWorth';
 import { logError } from '@/lib/logger';
 import { SavedFilterContext } from '@prisma/client';
-import {
-  BalanceTrendWidget,
-  BudgetStatusWidget,
-  ExpensesByCategoryWidget,
-  IncomeVsExpensesWidget,
-  NetWorthWidget,
-} from '@/components/dashboard/widgets';
+import { buildWidgetFilters, buildBudgetFilters, buildDashboardDateFilters } from '@/lib/dashboard/dashboardFilters';
+import { mapDashboardTransactions } from '@/lib/dashboard/mapDashboardTransactions';
+import { renderDashboardAccountCards } from './_components/DashboardAccountCards';
+import { buildDashboardWidgets } from './_components/dashboardWidgets';
 
 function DashboardContent(): React.ReactElement {
   const router = useRouter();
@@ -200,29 +180,12 @@ function DashboardContent(): React.ReactElement {
   // The analytics and transactions routes share these param names and both
   // default to excluding drafts, so one object covers all four widgets.
   const widgetFilters = useMemo(() => {
-    const filters: {
-      account_ids?: string;
-      category_ids?: string;
-      label_ids?: string;
-      exclude_label_ids?: string;
-      draft_option?: string;
-    } = {};
-    if (accountIdsParam) filters.account_ids = accountIdsParam;
-    if (categoryIdsParam) filters.category_ids = categoryIdsParam;
-    if (labelIdsParam) filters.label_ids = labelIdsParam;
-    if (excludeLabelIdsParam) filters.exclude_label_ids = excludeLabelIdsParam;
-    if (draftOption !== 'exclude') filters.draft_option = draftOption;
-    return filters;
+    return buildWidgetFilters({ accountIdsParam, categoryIdsParam, labelIdsParam, excludeLabelIdsParam, draftOption });
   }, [accountIdsParam, categoryIdsParam, labelIdsParam, excludeLabelIdsParam, draftOption]);
 
   // Budget Status aggregates by category, so labels cannot be applied there
   const budgetFilters = useMemo(() => {
-    const filters: { account_ids?: string; category_ids?: string; drafts?: string } = {
-      drafts: draftOption,
-    };
-    if (accountIdsParam) filters.account_ids = accountIdsParam;
-    if (categoryIdsParam) filters.category_ids = categoryIdsParam;
-    return filters;
+    return buildBudgetFilters({ accountIdsParam, categoryIdsParam, draftOption });
   }, [accountIdsParam, categoryIdsParam, draftOption]);
 
   // Fetch accounts
@@ -251,13 +214,7 @@ function DashboardContent(): React.ReactElement {
       // Fetch dashboard data based on the active widget configuration
 
       // Determine date range directly from period navigation context
-      const startDateTime = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-      const endDateTime = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
-
-
-      const dateFilters: { start_date?: string; end_date?: string } = {};
-      if (startDateTime) dateFilters.start_date = startDateTime;
-      if (endDateTime) dateFilters.end_date = endDateTime;
+      const dateFilters = buildDashboardDateFilters(dateRange.start, dateRange.end);
 
       // Build conditional promises based on widgetVisibility
       const expensesPromise = widgetVisibility.expensesByCategory
@@ -339,12 +296,7 @@ function DashboardContent(): React.ReactElement {
       setIsLoadingMoreTx(true);
       const nextPage = transactionsPage + 1;
 
-      const startDateTime = dateRange.start ? new Date(dateRange.start + 'T00:00:00').toISOString() : undefined;
-      const endDateTime = dateRange.end ? new Date(dateRange.end + 'T23:59:59').toISOString() : undefined;
-
-      const dateFilters: { start_date?: string; end_date?: string } = {};
-      if (startDateTime) dateFilters.start_date = startDateTime;
-      if (endDateTime) dateFilters.end_date = endDateTime;
+      const dateFilters = buildDashboardDateFilters(dateRange.start, dateRange.end);
 
       const response = await transactionService.fetchTransactions({ ...dateFilters, ...widgetFilters, limit: 10, page: nextPage });
       setTransactions(prev => [...prev, ...(response.transactions || [])]);
@@ -447,44 +399,7 @@ function DashboardContent(): React.ReactElement {
 
 
   // Transform transactions for widget display
-  // Database already stores amounts with correct signs:
-  // - expenses: negative
-  // - income: positive
-  // - transfer_out: negative
-  // - transfer_in: positive
-  const transactionsData: Transaction[] = transactions.map(t => {
-    let categoryName = t.category?.name || 'Uncategorized';
-    let categoryIcon = t.category?.icon;
-    let categoryIconColor = t.category?.color;
-
-    if (t.type.startsWith('transfer')) {
-      categoryName = 'Transfer';
-      categoryIcon = 'FaExchangeAlt';
-      categoryIconColor = '#17a2b8';
-    } else if (t.type === 'debt_in' || t.type === 'debt_out') {
-      categoryName = t.category?.name || 'Debt';
-      categoryIcon = 'FaHandshake';
-      categoryIconColor = t.type === 'debt_in' ? '#059669' : '#dc3545';
-    }
-
-    const result: Partial<Transaction> = {
-      id: t.id,
-      description: t.description || 'No description',
-      amount: t.amount,
-      date: t.date,
-      category: categoryName,
-      type: t.type,
-    };
-
-    if (t.account?.name) {
-      result.account = t.account.name;
-    }
-    if (categoryIconColor) result.categoryIconColor = categoryIconColor;
-    if (categoryIcon) result.categoryIcon = categoryIcon;
-    if (t.labels) result.labels = t.labels;
-
-    return result as Transaction;
-  });
+  const transactionsData: Transaction[] = mapDashboardTransactions(transactions);
 
 
 
@@ -522,89 +437,22 @@ function DashboardContent(): React.ReactElement {
   }, []);
 
   // Widget configurations
-  const widgets: Record<string, WidgetConfig> = {
-    netWorth: {
-      title: 'Net Worth',
-      height: 'auto',
-      component: (
-        <NetWorthWidget
-          data={netWorthData}
-          accountBalance={netWorthAccountBalance}
-          totalCredit={netWorthTotalCredit}
-          totalDebt={netWorthTotalDebt}
-          isLoading={netWorthLoading}
-          formatCurrencyValue={formatCurrencyValue}
-          includeDraft={includeDraft}
-          onToggleDraft={(next) => setDraftOption(next ? 'include' : 'exclude')}
-        />
-      ),
-    },
-    balanceTrend: {
-      title: 'Balance Trend',
-      component: loading ? (
-        <WidgetSkeleton height={350} />
-      ) : balanceTrend.length > 0 ? (
-        <BalanceTrendWidget
-          data={balanceTrend}
-          formatCurrencyValue={formatCurrencyValue}
-        />
-      ) : (
-        <div className="text-center py-5 text-muted">No balance data available</div>
-      ),
-    },
-    expensesByCategory: {
-      title: 'Expenses by Category',
-      component: loading ? (
-        <WidgetSkeleton height={350} />
-      ) : (
-        <ExpensesByCategoryWidget
-          allExpenseCategories={expenseCategories}
-          formatCurrencyValue={formatCurrencyValue}
-        />
-      ),
-    },
-    incomeVsExpenses: {
-      title: 'Income vs Expenses',
-      component: loading ? (
-        <WidgetSkeleton height={350} />
-      ) : incomeExpenseData.length > 0 ? (
-        <IncomeVsExpensesWidget
-          data={incomeExpenseData}
-          formatCurrencyValue={formatCurrencyValue}
-        />
-      ) : (
-        <div className="text-center py-5 text-muted">No income/expense data available</div>
-      ),
-    },
-    recentTransactions: {
-      title: 'Recent Transactions',
-      component: loading ? (
-        <WidgetSkeleton height={350} />
-      ) : transactionsData.length > 0 ? (
-        <TransactionsList
-          transactions={transactionsData}
-          maxHeight="350px"
-          hasMore={hasMoreTransactions}
-          isLoadingMore={isLoadingMoreTx}
-          onLoadMore={loadMoreTransactions}
-          onTransactionClick={(tx) => handleEditRecord(tx as unknown as import('@/components/Records').TransactionRecord)}
-        />
-      ) : (
-        <div className="text-center py-5 text-muted">No recent transactions</div>
-      ),
-    },
-    budgetStatus: {
-      title: 'Budget Status',
-      component: loading ? (
-        <WidgetSkeleton height={350} />
-      ) : (
-        <BudgetStatusWidget
-          budgets={budgets}
-          formatCurrencyValue={formatCurrencyValue}
-        />
-      ),
-    },
-  };
+  const widgets: Record<string, WidgetConfig> = buildDashboardWidgets({
+    loading,
+    netWorth: { data: netWorthData, accountBalance: netWorthAccountBalance, totalCredit: netWorthTotalCredit, totalDebt: netWorthTotalDebt, isLoading: netWorthLoading },
+    formatCurrencyValue,
+    includeDraft,
+    setDraftOption,
+    balanceTrend,
+    expenseCategories,
+    incomeExpenseData,
+    transactionsData,
+    hasMoreTransactions,
+    isLoadingMoreTx,
+    loadMoreTransactions,
+    handleEditRecord,
+    budgets,
+  });
 
   return (
     <>
@@ -616,81 +464,13 @@ function DashboardContent(): React.ReactElement {
       )}
 
       {/* Account Cards Section */}
-      <section className="mb-5">
-        <Row className="g-1">
-          {accountsLoading ? (
-            <>
-              {[1, 2, 3, 4].map((i) => (
-                <Col key={i} xs={4} sm={4} md={3} lg={2}>
-                  <CardSkeleton />
-                </Col>
-              ))}
-            </>
-          ) : (
-            <>
-              {accounts.map((account) => (
-                <Col key={account.id} xs={4} sm={4} md={3} lg={2}>
-                  <div
-                    style={{ position: 'relative' }}
-                    onMouseEnter={(e) => {
-                      const editBtn = e.currentTarget.querySelector('.edit-account-btn');
-                      if (editBtn) {
-                        (editBtn as HTMLElement).style.opacity = '1';
-                      }
-                    }}
-                    onMouseLeave={(e) => {
-                      const editBtn = e.currentTarget.querySelector('.edit-account-btn');
-                      if (editBtn) {
-                        (editBtn as HTMLElement).style.opacity = '0';
-                      }
-                    }}
-                  >
-                    <AccountCard
-                      name={account.name}
-                      balance={account.current_balance}
-                      color={account.color}
-                      icon={getIconComponent(account.icon)}
-                      onClick={() => router.push(`/accounts/${account.id}`)}
-                    />
-                    <button
-                      className="edit-account-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        accountModal.openEditModal(account);
-                      }}
-                      style={{
-                        position: 'absolute',
-                        top: '50%',
-                        right: '10px',
-                        transform: 'translateY(-50%)',
-                        opacity: 0,
-                        transition: 'opacity 0.2s ease-in-out',
-                        backgroundColor: 'rgba(255, 255, 255, 0.9)',
-                        border: 'none',
-                        borderRadius: '50%',
-                        width: '36px',
-                        height: '36px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                        zIndex: 10,
-                        padding: 0,
-                      }}
-                      title="Edit account"
-                    >
-                      <FaPencilAlt size={16} color="#333" />
-                    </button>
-                  </div>
-                </Col>
-              ))}
-              <Col xs={4} sm={4} md={3} lg={2}>
-                <AddAccountCard onClick={accountModal.openAddModal} />
-              </Col>
-            </>
-          )}
-        </Row>
-      </section>
+      {renderDashboardAccountCards({
+        accounts,
+        accountsLoading,
+        onOpenAccount: (account) => router.push(`/accounts/${account.id}`),
+        onEditAccount: accountModal.openEditModal,
+        onAddAccount: accountModal.openAddModal,
+      })}
 
       {/* Period Navigation & Widget Controls */}
       <div className="dashboard-controls">

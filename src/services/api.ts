@@ -1,145 +1,46 @@
 ﻿import axios, { AxiosRequestConfig } from 'axios';
-import { tokenCrypto } from '@/utils/crypto';
 import { APP_CONFIG } from '@/utils/constants';
 import { logError } from '@/lib/logger';
+import { refreshSession } from './authTransport';
 
-// Create axios instance
+// Tokens live in httpOnly cookies; the browser attaches them automatically.
 const apiClient = axios.create({
   baseURL: APP_CONFIG.api.baseUrl,
   timeout: APP_CONFIG.api.timeout,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
-// Request interceptor for auth token
-apiClient.interceptors.request.use(
-  async (config) => {
-    // Get encrypted token from localStorage
-    const encryptedToken = localStorage.getItem(APP_CONFIG.storageKeys.authToken);
-
-    if (encryptedToken) {
-      // Decrypt token
-      const token = await tokenCrypto.decryptToken(encryptedToken);
-
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-    }
-
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
-
-// Response interceptor for token refresh
-// Mutex to prevent multiple concurrent refresh attempts
-let refreshPromise: Promise<string> | null = null;
-
-async function refreshToken(): Promise<string> {
-  // If a refresh is already in progress, wait for it
-  if (refreshPromise) {
-    return refreshPromise;
-  }
-
-  refreshPromise = (async () => {
-    try {
-      const encryptedRefreshToken = localStorage.getItem(APP_CONFIG.storageKeys.refreshToken);
-
-      if (!encryptedRefreshToken) {
-        throw new Error('No refresh token available');
-      }
-
-      const refreshToken = await tokenCrypto.decryptToken(encryptedRefreshToken);
-
-      if (!refreshToken) {
-        throw new Error('Failed to decrypt refresh token');
-      }
-
-      // Call refresh endpoint (without Authorization header to avoid infinite loop)
-      const response = await axios.post(
-        `${APP_CONFIG.api.baseUrl}/auth/refresh`,
-        { refresh_token: refreshToken },
-        {
-          headers: {
-            'Content-Type': 'application/json'
-          }
-        }
-      );
-
-      if (response.data?.success && response.data?.data) {
-        const { access_token } = response.data.data;
-
-        // Encrypt and store new access token
-        const encryptedAccessToken = await tokenCrypto.encryptToken(access_token);
-        localStorage.setItem(APP_CONFIG.storageKeys.authToken, encryptedAccessToken);
-
-        return access_token;
-      } else {
-        throw new Error('Invalid refresh response');
-      }
-    } finally {
-      // Clear the mutex so future refreshes can proceed
-      refreshPromise = null;
-    }
-  })();
-
-  return refreshPromise;
-}
-
-function clearAuthAndRedirect(reason: 'session_expired' | 'auth_error') {
-  localStorage.removeItem(APP_CONFIG.storageKeys.authToken);
-  localStorage.removeItem(APP_CONFIG.storageKeys.refreshToken);
-  localStorage.removeItem(APP_CONFIG.storageKeys.userData);
-  tokenCrypto.clearKey();
-
-  if (!window.location.pathname.includes('/login')) {
-    window.location.href = `/login?${reason}=true`;
-  }
-}
+// Login / register / logout answer their own 401 — never loop them through refresh.
+const NO_REFRESH = /\/auth\/(login|register|logout)(\?|$)/;
+// Retry at most once per request.
+const MAX_AUTH_RETRIES = 1;
 
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
 
-    // Check if this is a 401 error
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      const errorCode = error.response?.data?.error?.code;
-      const isAuthEndpoint = originalRequest.url?.includes('/auth/');
+    const retried = Number(originalRequest?._authRetry ?? 0);
+    const is401 = error.response?.status === 401;
 
-      // Don't retry auth endpoints (login, register, refresh)
-      if (isAuthEndpoint) {
-        return Promise.reject(error);
-      }
-
-      // Check if it's a token expired error (not just any 401)
-      if (errorCode === 'TOKEN_EXPIRED') {
-        originalRequest._retry = true;
-
-        try {
-          // Use the shared refresh mutex — concurrent requests will wait
-          // for the same refresh to complete instead of racing
-          const newAccessToken = await refreshToken();
-
-          // Retry original request with new access token
-          originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-          return apiClient(originalRequest);
-        } catch (refreshError) {
-          logError('Token refresh failed:', refreshError);
-          clearAuthAndRedirect('session_expired');
-          return Promise.reject(refreshError);
-        }
-      } else {
-        // Other 401 errors (invalid token, user not found, etc.) - redirect immediately
-        logError('Authentication failed:', error.response?.data?.error?.message);
-        clearAuthAndRedirect('auth_error');
-      }
+    if (!is401 || NO_REFRESH.test(originalRequest?.url ?? '') || retried >= MAX_AUTH_RETRIES) {
+      return Promise.reject(error);
     }
 
-    return Promise.reject(error);
+    // A 401 means the access cookie is missing/expired/tampered. JS cannot read
+    // the httpOnly cookie, so coordinate ONE shared refresh (also used by the
+    // auth context, AI streaming and backup) and replay the request once.
+    originalRequest._authRetry = retried + 1;
+    const outcome = await refreshSession();
+    if (outcome !== 'refreshed') {
+      logError('Authentication failed:', error.response?.data?.error?.message);
+      return Promise.reject(error);
+    }
+
+    return apiClient(originalRequest);
   }
 );
 

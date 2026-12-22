@@ -2,25 +2,14 @@
 
 import React, { createContext, useContext, useEffect, useCallback, ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { tokenCrypto } from '@/utils/crypto';
-import { APP_CONFIG } from '@/utils/constants';
 import { authService } from '@/services/authService';
+import type { User } from '@/features/auth/types/auth.types';
+import { purgeLegacyTokenStorage, setSessionLostHandler } from '@/services/authTransport';
+import { createAuthSessionCoordinator } from './authSessionCoordinator';
 import { useToast } from './ToastContext';
 import { useAuthState } from './AuthStateContext';
-import { logError } from '@/lib/logger';
 
-interface User {
-  id: string;
-  email: string;
-  username: string;
-  full_name?: string;
-  timezone: string;
-  has_ai_access?: boolean;
-}
-
-interface LoginResponse {
-  access_token: string;
-  refresh_token: string;
+interface LoginPayload {
   user: User;
 }
 
@@ -28,140 +17,90 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   loading: boolean;
   user: User | null;
-  login: (response: LoginResponse) => Promise<void>;
+  login: (response: LoginPayload) => Promise<void>;
   logout: () => Promise<void>;
   refreshToken: () => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+/**
+ * Session state for the cookie-based auth. JavaScript never sees a token: the
+ * profile is restored from GET /auth/me (which coordinates a refresh through
+ * the shared client mutex when the access cookie has expired).
+ *
+ * The asynchronous transitions live in `createAuthSessionCoordinator`, which
+ * guards them with a generation counter so a delayed restore or refresh can
+ * never re-authenticate the user after a logout or overwrite a newer login.
+ */
 export function AuthProvider({ children }: { children: ReactNode }): React.ReactElement {
   const router = useRouter();
   const { showToast } = useToast();
   const { isAuthenticated, setIsAuthenticated, loading, setLoading } = useAuthState();
   const [user, setUser] = React.useState<User | null>(null);
-  
-  const clearAuthData = useCallback(() => {
-    localStorage.removeItem(APP_CONFIG.storageKeys.authToken);
-    localStorage.removeItem(APP_CONFIG.storageKeys.refreshToken);
-    localStorage.removeItem(APP_CONFIG.storageKeys.userData);
-    tokenCrypto.clearKey();
+
+  const clearAuthState = useCallback(() => {
     setIsAuthenticated(false);
     setUser(null);
   }, [setIsAuthenticated]);
-  
-  // Check authentication on mount
+
+  const [coordinator] = React.useState(() =>
+    createAuthSessionCoordinator({
+      getCurrentUser: () => authService.getCurrentUser(),
+      logout: () => authService.logout(),
+      refreshToken: () => authService.refreshToken(),
+      signedIn: (profile) => {
+        setUser(profile);
+        setIsAuthenticated(true);
+      },
+      signedOut: clearAuthState,
+      busy: setLoading,
+    })
+  );
+
+  // Any caller that learns the session is gone (refresh rejected server-side)
+  // lands here: reset state and send the user to login once.
   useEffect(() => {
-    const checkAuth = async () => {
-      setLoading(true);
-      try {
-        const encryptedToken = localStorage.getItem(APP_CONFIG.storageKeys.authToken);
-        const userData = localStorage.getItem(APP_CONFIG.storageKeys.userData);
-        
-        if (encryptedToken && userData) {
-          const token = await tokenCrypto.decryptToken(encryptedToken);
-          
-          if (token) {
-            setIsAuthenticated(true);
-            setUser(JSON.parse(userData));
-          } else {
-            // Token decryption failed or expired
-            clearAuthData();
-          }
-        } else {
-          setIsAuthenticated(false);
-        }
-      } catch (error) {
-        logError('Auth check error:', error);
-        clearAuthData();
-      } finally {
-        setLoading(false);
-      }
-    };
-    
-    checkAuth();
-  }, [setIsAuthenticated, setLoading, clearAuthData]);
-  
-  const login = async (response: LoginResponse) => {
-    try {
-      // Encrypt and store tokens
-      const encryptedAccessToken = await tokenCrypto.encryptToken(response.access_token);
-      const encryptedRefreshToken = await tokenCrypto.encryptToken(response.refresh_token);
-      
-      localStorage.setItem(APP_CONFIG.storageKeys.authToken, encryptedAccessToken);
-      localStorage.setItem(APP_CONFIG.storageKeys.refreshToken, encryptedRefreshToken);
-      localStorage.setItem(APP_CONFIG.storageKeys.userData, JSON.stringify(response.user));
-      
-      setUser(response.user);
-      setIsAuthenticated(true);
-      
-      showToast('Login successful!', 'success');
-      router.push('/');
-    } catch (error) {
-      logError('Login error:', error);
-      showToast('Login failed. Please try again.', 'error');
-      throw error;
-    }
-  };
-  
-  const logout = async () => {
-    try {
-      // Call logout API (optional, as JWT is stateless)
-      const encryptedToken = localStorage.getItem(APP_CONFIG.storageKeys.authToken);
-      if (encryptedToken) {
-        const token = await tokenCrypto.decryptToken(encryptedToken);
-        if (token) {
-          await authService.logout(token);
-        }
-      }
-    } catch (error) {
-      logError('Logout API error:', error);
-      // Continue with local logout even if API fails
-    } finally {
-      clearAuthData();
-      showToast('Logged out successfully', 'success');
-      router.push('/login');
-    }
-  };
-  
-  const refreshToken = async (): Promise<boolean> => {
-    try {
-      const encryptedRefreshToken = localStorage.getItem(APP_CONFIG.storageKeys.refreshToken);
-      if (!encryptedRefreshToken) {
-        clearAuthData();
-        return false;
-      }
-      
-      const refreshTokenValue = await tokenCrypto.decryptToken(encryptedRefreshToken);
-      if (!refreshTokenValue) {
-        clearAuthData();
-        return false;
-      }
-      
-      const response = await authService.refreshToken(refreshTokenValue);
-      
-      if (response.success && response.data) {
-        // Store new access token (refresh token remains the same)
-        const encryptedAccessToken = await tokenCrypto.encryptToken(response.data.access_token);
-        localStorage.setItem(APP_CONFIG.storageKeys.authToken, encryptedAccessToken);
-        
-        return true;
-      } else {
-        throw new Error('Invalid refresh response');
-      }
-    } catch (error) {
-      logError('Token refresh error:', error);
-      clearAuthData();
-      
-      // Redirect to login if refresh failed
+    setSessionLostHandler(() => {
+      coordinator.sessionLost();
       if (!window.location.pathname.includes('/login')) {
         router.push('/login?session_expired=true');
       }
-      
-      return false;
-    }
+    });
+    return () => setSessionLostHandler(null);
+  }, [coordinator, router]);
+
+  // Restore the session on mount from the httpOnly cookies. Unmounting makes
+  // every in-flight result stale.
+  useEffect(() => {
+    purgeLegacyTokenStorage();
+    void coordinator.restore();
+    return () => coordinator.dispose();
+  }, [coordinator]);
+
+  const login = async (response: LoginPayload) => {
+    // The server already set the httpOnly cookies; only the profile is kept.
+    // login() also discards any mount-time restore still in flight.
+    coordinator.login(response.user);
+
+    showToast('Login successful!', 'success');
+    router.push('/');
   };
-  
+
+  const logout = async () => {
+    // The server must revoke the refresh session before we report success.
+    // A failure propagates and keeps the current auth state so the user can
+    // retry — no success toast, no redirect, and a restore that was still in
+    // flight is discarded instead of resurrecting the old session.
+    const ended = await coordinator.logout();
+    if (!ended) return;
+
+    showToast('Logged out successfully', 'success');
+    router.push('/login');
+  };
+
+  const refreshToken = (): Promise<boolean> => coordinator.refresh();
+
   return (
     <AuthContext.Provider
       value={{

@@ -3,7 +3,9 @@ import { AccountType, CategoryNature, CategoryType } from '@prisma/client';
 
 import { prisma } from '@/lib/db/prisma';
 import { hashPassword, validatePasswordStrength } from '@/lib/auth/password';
-import { generateTokenPair } from '@/lib/auth/jwt';
+import { checkCsrf } from '@/lib/auth/csrf';
+import { setAuthCookies } from '@/lib/auth/cookies';
+import { createRefreshSession } from '@/lib/auth/refreshSession';
 import { successResponse, errorResponse } from '@/lib/api/response';
 import { handlePrismaError } from '@/lib/api/prisma-errors';
 import { RegisterSchema } from '@/lib/validation/auth';
@@ -44,6 +46,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let full_name: string | null | undefined;
 
   try {
+    // Shared CSRF gate (also enforced globally in proxy.ts).
+    const csrf = checkCsrf(request);
+    if (csrf) return csrf;
+
     // Parse and validate request body
     const body = await request.json();
     const validation = RegisterSchema.safeParse(body);
@@ -102,8 +108,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     // Hash password
     const password_hash = await hashPassword(password);
 
-    // Create user with default data in a transaction
-    const result = await prisma.$transaction(async (tx) => {
+    // Create the user, its default data AND the refresh session in one
+    // transaction: a session failure or a failed commit rolls the user back, so
+    // no account is left without a usable session and no session outlives a
+    // registration that did not commit.
+    const { user: result, tokens } = await prisma.$transaction(async (tx) => {
       // 1. Create user
       const user = await tx.user.create({
         data: {
@@ -244,20 +253,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         });
       }
 
-      return user;
+      // 6. Persist the refresh session with the same transaction client
+      const tokens = await createRefreshSession({
+        id: user.id,
+        email: user.email,
+        username: user.username,
+        full_name: user.full_name,
+        timezone: user.timezone,
+        has_ai_access: user.has_ai_access,
+      }, new Date(), tx);
+
+      return { user, tokens };
     });
 
-    // Generate JWT tokens
-    const tokenPayload = {
-      user_id: result.id,
-      email: result.email,
-      username: result.username
-    };
-
-    const { accessToken, refreshToken } = await generateTokenPair(tokenPayload);
-
-    // Return success response with tokens
-    return successResponse(
+    const response = successResponse(
       {
         user: {
           id: result.id,
@@ -265,14 +274,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           username: result.username,
           full_name: result.full_name,
           created_at: result.created_at,
+          timezone: result.timezone,
           has_ai_access: result.has_ai_access
-        },
-        access_token: accessToken,
-        refresh_token: refreshToken
+        }
       },
       { message: 'Registration successful' },
       201
     );
+    setAuthCookies(response, { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
+    return response;
 
   } catch (error: unknown) {
     const prismaError = handlePrismaError(error, 'User', 'register');

@@ -1,13 +1,11 @@
 import { put } from '@vercel/blob/client';
 import { backupService } from '../backupService';
-import { tokenCrypto } from '@/utils/crypto';
 
 jest.mock('@vercel/blob/client', () => ({ put: jest.fn() }));
 jest.mock('../api', () => ({ apiClient: {} }));
 jest.mock('@/lib/logger', () => ({ logError: jest.fn() }));
-jest.mock('@/utils/crypto', () => ({ tokenCrypto: { decryptToken: jest.fn() } }));
 jest.mock('@/utils/constants', () => ({
-  APP_CONFIG: { api: { baseUrl: '/api/v1' }, storageKeys: { authToken: 'test-token' } },
+  APP_CONFIG: { api: { baseUrl: '/api/v1' } },
 }));
 
 const fetchMock = jest.fn();
@@ -35,16 +33,10 @@ function importStream() {
 beforeEach(() => {
   jest.resetAllMocks();
   jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: { getItem: () => 'synthetic-encrypted-token' },
-  });
-  jest.mocked(tokenCrypto.decryptToken).mockResolvedValue('synthetic-user-token');
 });
 
 afterEach(() => {
   jest.restoreAllMocks();
-  Reflect.deleteProperty(globalThis, 'localStorage');
 });
 
 test('sends the original file directly through the last byte of the direct range', async () => {
@@ -54,11 +46,14 @@ test('sends the original file directly through the last byte of the direct range
 
   await expect(backupService.importData(file, 'merge', progress)).resolves.toMatchObject({ success: true });
   expect(fetchMock).toHaveBeenCalledTimes(1);
+  // Cookies carry the session: no Authorization header, credentials included.
   expect(fetchMock).toHaveBeenCalledWith(`${endpoint}?mode=merge`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer synthetic-user-token' },
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
     body: file,
   });
+  expect(JSON.stringify(fetchMock.mock.calls)).not.toContain('Authorization');
   expect(putMock).not.toHaveBeenCalled();
   expect(progress).toHaveBeenCalledWith(100, 'savedFilters');
 });
@@ -76,15 +71,35 @@ test.each([4_194_305, 4_600_000, 10_485_760])('uploads %s bytes to private Blob 
 
   await expect(backupService.importData(file, 'replace', progress)).resolves.toMatchObject({ success: true });
   expect(fetchMock).toHaveBeenNthCalledWith(1, `${endpoint}/upload`, {
-    method: 'POST', headers: { Authorization: 'Bearer synthetic-user-token' },
+    method: 'POST', credentials: 'include',
   });
   expect(putMock).toHaveBeenCalledWith('backup.json', file, expect.objectContaining({
     access: 'private', token: 'scoped', contentType: 'application/json',
   }));
   expect(fetchMock).toHaveBeenNthCalledWith(2, `${endpoint}?mode=replace&uploadId=${upload.uploadId}`, {
-    method: 'POST', headers: { Authorization: 'Bearer synthetic-user-token' }, body: null,
+    method: 'POST', credentials: 'include', body: undefined,
   });
   expect(progress.mock.calls).toEqual([[0, 'upload'], [50, 'upload'], [0, 'import'], [100, 'savedFilters']]);
+});
+
+test('refreshes once through the shared transport when the upload-init request is rejected with 401', async () => {
+  const file = backupFile(4_600_000);
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === '/api/v1/auth/refresh') return Response.json({ success: true, data: {} });
+    if (url === `${endpoint}/upload`) {
+      return fetchMock.mock.calls.filter(([target]) => target === url).length === 1
+        ? Response.json({ success: false }, { status: 401 })
+        : Response.json(upload);
+    }
+    return importStream();
+  });
+  putMock.mockResolvedValue({} as Awaited<ReturnType<typeof put>>);
+
+  await expect(backupService.importData(file)).resolves.toMatchObject({ success: true });
+
+  expect(fetchMock.mock.calls.filter(([target]) => target === '/api/v1/auth/refresh')).toHaveLength(1);
+  expect(fetchMock.mock.calls.filter(([target]) => target === `${endpoint}/upload`)).toHaveLength(2);
+  expect(putMock).toHaveBeenCalledTimes(1);
 });
 
 test('does not start import when the upload fails', async () => {

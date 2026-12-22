@@ -8,10 +8,8 @@ import {
   FaTrash,
   FaChevronRight,
   FaSearch,
-  FaGift,
 } from 'react-icons/fa';
-import * as FaIcons from 'react-icons/fa';
-import type { IconType } from 'react-icons';
+import { getLegacyFaIconComponent } from '@/utils/iconUtils';
 import Swal from 'sweetalert2';
 import '@/components/Records/Records.css';
 import './Categories.css';
@@ -199,11 +197,6 @@ export function CategoriesSection(): React.ReactElement {
     }));
   };
 
-  const getIconComponent = (iconKey: string): IconType => {
-    const IconComponent = (FaIcons as Record<string, IconType>)[iconKey];
-    return IconComponent || FaGift;
-  };
-
   const renderCategoryTags = (category: Category) => {
     const typeVariant = category.type === 'income' ? 'success' : category.type === 'expense' ? 'danger' : 'info';
     const natureVariant = category.nature === 'MUST' ? 'danger' : category.nature === 'NEED' ? 'warning' : 'secondary';
@@ -225,7 +218,7 @@ export function CategoriesSection(): React.ReactElement {
   };
 
   const renderCategoryItem = (category: Category & { children: Category[] }) => {
-    const IconComponent = getIconComponent(category.icon || 'FaGift');
+    const IconComponent = getLegacyFaIconComponent(category.icon || 'FaGift');
     const hasChildren = category.children && category.children.length > 0;
     const categoryColor = category.color || '#dc3545';
 
@@ -290,7 +283,7 @@ export function CategoriesSection(): React.ReactElement {
         {hasChildren && expandedCategories[category.id] && (
           <ListGroup className="category-children">
             {(category.children as Category[]).map((childData) => {
-              const ChildIconComponent = getIconComponent(childData.icon || 'FaGift');
+              const ChildIconComponent = getLegacyFaIconComponent(childData.icon || 'FaGift');
               const childColor = childData.color || categoryColor;
 
               return (

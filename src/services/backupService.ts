@@ -5,7 +5,7 @@
  */
 
 import { apiClient } from './api';
-import { tokenCrypto } from '@/utils/crypto';
+import { authFetch } from './authTransport';
 import { APP_CONFIG } from '@/utils/constants';
 import type {
   BackupData,
@@ -52,7 +52,7 @@ class BackupService {
       // Generate local timestamp to send to server
       const timestamp = this.getLocalTimestamp();
       
-      // Use apiClient which has auth interceptors for automatic token refresh
+      // apiClient sends the httpOnly cookies and handles 401 -> refresh once.
       // Note: apiClient already has baseURL='/api/v1', so we use relative path
       // Send timestamp as query parameter so server uses client's local time in filename
       const response = await apiClient.get(`/backup/export?timestamp=${timestamp}`, {
@@ -116,17 +116,15 @@ class BackupService {
         throw new Error('Backup exceeds the 10 MiB limit.');
       }
 
-      // Get auth token (same mechanism as apiClient interceptor)
-      const encryptedToken = localStorage.getItem(APP_CONFIG.storageKeys.authToken);
-      const token = encryptedToken ? await tokenCrypto.decryptToken(encryptedToken) : null;
-      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
       const importUrl = `${APP_CONFIG.api.baseUrl}/backup/import`;
       const params = new URLSearchParams({ mode });
       let body: Blob | null = backup;
 
       if (backup.size > DIRECT_BACKUP_MAX_BYTES) {
         onProgress?.(0, 'upload');
-        const uploadResponse = await fetch(`${importUrl}/upload`, { method: 'POST', headers });
+        // authFetch sends the httpOnly cookies and retries once after a shared
+        // refresh when the upload-init request is rejected with 401.
+        const uploadResponse = await authFetch(`${importUrl}/upload`, { method: 'POST' });
         if (!uploadResponse.ok) {
           throw await backupRequestError(uploadResponse, 'Could not start the backup upload.');
         }
@@ -140,12 +138,13 @@ class BackupService {
         onProgress?.(0, 'import');
       }
 
-      // Use fetch() to support SSE streaming response
-      const response = await fetch(`${importUrl}?${params}`, {
-        method: 'POST',
-        headers: body ? { ...headers, 'Content-Type': BACKUP_JSON_TYPE } : headers,
-        body,
-      });
+      // Use fetch() to support SSE streaming responses. The Blob body is
+      // replayable, so a 401 before the stream starts can be retried once
+      // after the shared refresh; the SSE response itself is never replayed.
+      const response = await authFetch(
+        `${importUrl}?${params}`,
+        body ? { method: 'POST', headers: { 'Content-Type': BACKUP_JSON_TYPE }, body } : { method: 'POST' }
+      );
 
       // Check for non-streaming error responses (validation, auth, etc.)
       if (!response.ok) {
